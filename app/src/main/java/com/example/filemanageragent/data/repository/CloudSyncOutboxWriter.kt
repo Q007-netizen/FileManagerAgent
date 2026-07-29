@@ -1,0 +1,400 @@
+package com.example.filemanageragent.data.repository
+
+import android.content.Context
+import android.net.Uri
+import com.example.filemanageragent.data.local.dao.FileDao
+import com.example.filemanageragent.data.local.dao.SyncOutboxDao
+import com.example.filemanageragent.data.local.dao.SyncStateDao
+import com.example.filemanageragent.data.local.entity.FileActivityEntity
+import com.example.filemanageragent.data.local.entity.FileEntity
+import com.example.filemanageragent.data.local.entity.SyncOutboxEntity
+import com.example.filemanageragent.data.preferences.CustomFileCategory
+import com.example.filemanageragent.data.remote.PrincipalType
+import com.example.filemanageragent.data.scanner.RawFileScanner
+import com.example.filemanageragent.data.security.SecureSessionStore
+import com.example.filemanageragent.data.shizuku.ShizukuQqContract
+import com.example.filemanageragent.worker.CloudIndexSyncScheduler
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * 将本地已经成功的文件变更追加到可靠 Outbox。
+ *
+ * 未登录固定账号或尚未创建同步状态时不入队：这类文件会被下一次基线完整覆盖。
+ * 一旦设备注册并开始基线，后续本地变更都会入队，待基线完成后按序上传。
+ */
+class CloudSyncOutboxWriter(
+    context: Context,
+    private val fileDao: FileDao,
+    private val syncStateDao: SyncStateDao,
+    private val outboxDao: SyncOutboxDao,
+    private val sessionStore: SecureSessionStore,
+    private val gson: Gson = Gson(),
+) {
+    private val appContext = context.applicationContext
+    private val categorySnapshotPreferences = appContext.getSharedPreferences(
+        "cloud-category-snapshot-v1",
+        Context.MODE_PRIVATE,
+    )
+    private val writeMutex = Mutex()
+    private val logicalVersion = AtomicLong(System.currentTimeMillis() * 1_000)
+
+    suspend fun enqueueFileUpsert(fileId: Long) {
+        fileDao.findById(fileId)?.let { enqueueFileUpserts(listOf(it)) }
+    }
+
+    suspend fun enqueueFileDelete(fileId: Long) {
+        fileDao.findById(fileId)?.let { enqueueFileDeletes(listOf(it)) }
+    }
+
+    suspend fun enqueueFileUpserts(files: Collection<FileEntity>) {
+        if (files.isEmpty()) return
+        enqueue(
+            files.distinctBy(FileEntity::fileUid).map { file ->
+                PendingCloudChange(
+                    entityType = "FILE",
+                    entityUid = file.fileUid,
+                    operationType = "UPSERT",
+                    clientVersion = file.syncVersion.coerceAtLeast(1),
+                    payload = filePayload(file, present = true),
+                )
+            }
+        )
+    }
+
+    suspend fun enqueueFileDeletes(files: Collection<FileEntity>) {
+        if (files.isEmpty()) return
+        enqueue(
+            files.distinctBy(FileEntity::fileUid).map { file ->
+                PendingCloudChange(
+                    entityType = "FILE",
+                    entityUid = file.fileUid,
+                    operationType = "DELETE",
+                    clientVersion = file.syncVersion.coerceAtLeast(1),
+                    payload = JsonObject().apply {
+                        addProperty("fileUid", file.fileUid)
+                        addProperty("clientVersion", file.syncVersion.coerceAtLeast(1))
+                    },
+                )
+            }
+        )
+    }
+
+    suspend fun enqueueActivities(activities: Collection<FileActivityEntity>) {
+        if (activities.isEmpty()) return
+        enqueue(
+            activities.distinctBy(FileActivityEntity::activityUid).map { activity ->
+                PendingCloudChange(
+                    entityType = "ACTIVITY",
+                    entityUid = activity.activityUid,
+                    operationType = "UPSERT",
+                    clientVersion = activity.syncVersion.coerceAtLeast(1),
+                    payload = JsonObject().apply {
+                        addProperty("activityUid", activity.activityUid)
+                        addProperty("actionType", activityActionType(activity))
+                        addProperty("fileUid", activity.fileUid)
+                        addProperty("fileName", activity.fileName.take(255))
+                        addProperty("sourceType", activitySourceType(activity))
+                        addProperty("detail", sanitizedActivityDetail(activity))
+                        addProperty("occurredAtMillis", activity.occurredAtMillis)
+                        addProperty("clientVersion", activity.syncVersion.coerceAtLeast(1))
+                    },
+                )
+            }
+        )
+    }
+
+    suspend fun enqueueCategoryUpsert(category: CustomFileCategory) {
+        val version = nextLogicalVersion()
+        enqueue(
+            listOf(
+                PendingCloudChange(
+                    entityType = "CATEGORY",
+                    entityUid = category.id,
+                    operationType = "UPSERT",
+                    clientVersion = version,
+                    payload = JsonObject().apply {
+                        addProperty("categoryUid", category.id)
+                        addProperty("name", category.name.take(20))
+                        addProperty("clientVersion", version)
+                    },
+                )
+            ) + categoryMembershipChanges(
+                categoryId = category.id,
+                fileIds = category.fileIds,
+                assigned = true,
+            )
+        )
+    }
+
+    suspend fun enqueueCategoryDelete(category: CustomFileCategory) {
+        val version = nextLogicalVersion()
+        enqueue(
+            categoryMembershipChanges(
+                categoryId = category.id,
+                fileIds = category.fileIds,
+                assigned = false,
+            ) + listOf(
+                PendingCloudChange(
+                    entityType = "CATEGORY",
+                    entityUid = category.id,
+                    operationType = "DELETE",
+                    clientVersion = version,
+                    payload = JsonObject().apply {
+                        addProperty("categoryUid", category.id)
+                        addProperty("clientVersion", version)
+                    },
+                )
+            )
+        )
+    }
+
+    suspend fun enqueueCategoryMembership(
+        categoryId: String,
+        fileIds: Collection<Long>,
+        assigned: Boolean,
+    ) {
+        if (fileIds.isEmpty()) return
+        enqueue(categoryMembershipChanges(categoryId, fileIds, assigned))
+    }
+
+    private suspend fun categoryMembershipChanges(
+        categoryId: String,
+        fileIds: Collection<Long>,
+        assigned: Boolean,
+    ): List<PendingCloudChange> {
+        if (fileIds.isEmpty()) return emptyList()
+        val files = fileDao.findAnyByIds(fileIds.distinct())
+        return files.distinctBy(FileEntity::fileUid).map { file ->
+                val version = nextLogicalVersion()
+                PendingCloudChange(
+                    entityType = "CATEGORY_FILE",
+                    entityUid = "$categoryId:${file.fileUid}",
+                    operationType = if (assigned) "UPSERT" else "DELETE",
+                    clientVersion = version,
+                    payload = JsonObject().apply {
+                        addProperty("categoryUid", categoryId)
+                        addProperty("fileUid", file.fileUid)
+                        addProperty("assigned", assigned)
+                        addProperty("clientVersion", version)
+                    },
+                )
+            }
+    }
+
+    /**
+     * 账号第一次启用云索引时，把此前已经存在的本地虚拟分类补入 Outbox。
+     * 快照摘要按账号持久化，应用重启或 Worker 重试不会重复制造变更。
+     */
+    suspend fun reconcileCategorySnapshot(categories: List<CustomFileCategory>) {
+        val owner = currentOwner() ?: return
+        val fileIds = categories.flatMap { it.fileIds }.distinct()
+        val fileUidsById = if (fileIds.isEmpty()) {
+            emptyMap()
+        } else {
+            fileDao.findAnyByIds(fileIds).associate { it.id to it.fileUid }
+        }
+        val snapshot = categories
+            .sortedBy(CustomFileCategory::id)
+            .joinToString("|") { category ->
+                val members = category.fileIds
+                    .mapNotNull(fileUidsById::get)
+                    .sorted()
+                    .joinToString(",")
+                "${category.id}:${category.name}:$members"
+            }
+        val snapshotHash = sha256(snapshot)
+        val preferenceKey = sha256(owner.ownerKey)
+        if (categorySnapshotPreferences.getString(preferenceKey, null) == snapshotHash) return
+
+        categories.forEach { enqueueCategoryUpsert(it) }
+        categorySnapshotPreferences.edit().putString(preferenceKey, snapshotHash).apply()
+    }
+
+    private suspend fun enqueue(changes: List<PendingCloudChange>) {
+        val owner = currentOwner() ?: return
+        writeMutex.withLock {
+            var sequence = maxOf(
+                owner.state.lastClientSequence,
+                outboxDao.maxSequence(owner.ownerKey),
+            )
+            changes.forEach { change ->
+                sequence += 1
+                val payloadJson = gson.toJson(change.payload)
+                outboxDao.insert(
+                    SyncOutboxEntity(
+                        clientChangeId = UUID.randomUUID().toString(),
+                        ownerKey = owner.ownerKey,
+                        clientSequence = sequence,
+                        entityType = change.entityType,
+                        entityUid = change.entityUid,
+                        operationType = change.operationType,
+                        clientVersion = change.clientVersion,
+                        payloadHash = sha256(payloadJson),
+                        payloadJson = payloadJson,
+                        createdAtMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+        CloudIndexSyncScheduler.enqueueNow(appContext)
+    }
+
+    private suspend fun currentOwner(): CloudOwner? {
+        val session = sessionStore.read()
+            ?.takeIf { it.principalType == PrincipalType.ACCOUNT }
+            ?: return null
+        val principalId = session.principalId ?: return null
+        val ownerKey = "ACCOUNT:$principalId"
+        val state = syncStateDao.find(ownerKey) ?: return null
+        return CloudOwner(ownerKey, state)
+    }
+
+    /**
+     * 只上传可检索元数据，不包含 uri、rootTreeUri、绝对路径、备注或文件正文。
+     */
+    private fun filePayload(file: FileEntity, present: Boolean): JsonObject = JsonObject().apply {
+        addProperty("fileUid", file.fileUid)
+        addProperty("localFileId", file.id)
+        addProperty("displayName", file.displayName.take(255))
+        addProperty("extension", file.displayName.substringAfterLast('.', "").lowercase().take(24))
+        addProperty("mimeType", file.mimeType?.take(160))
+        addProperty("category", cloudCategory(file))
+        addProperty("sizeBytes", file.sizeBytes.coerceAtLeast(0))
+        addProperty("modifiedAtMillis", file.modifiedAtMillis)
+        addProperty("discoveredAtMillis", file.discoveredAtMillis)
+        addProperty("sourceType", sourceType(file))
+        addProperty("parentDisplayName", safeParentDisplayName(file.parentUri))
+        addProperty("favorite", file.isFavorite)
+        addProperty("processed", file.isProcessed)
+        addProperty("present", present)
+        addProperty("clientVersion", file.syncVersion.coerceAtLeast(1))
+    }
+
+    private fun cloudCategory(file: FileEntity): String {
+        val extension = file.displayName.substringAfterLast('.', "").lowercase()
+        return when {
+            extension == "pdf" -> "PDF"
+            extension in setOf("doc", "docx", "odt") -> "WORD"
+            extension in setOf("xls", "xlsx", "csv", "ods") -> "EXCEL"
+            extension in setOf("ppt", "pptx", "odp") -> "PPT"
+            extension in setOf("txt", "md", "rtf") -> "TEXT"
+            extension in setOf("zip", "rar", "7z", "tar", "gz") -> "ARCHIVE"
+            extension in setOf("apk", "xapk", "apks") -> "APK"
+            extension in setOf(
+                "java", "kt", "xml", "json", "sql", "yaml", "yml", "log",
+                "html", "css", "js", "ts", "py",
+            ) -> "CODE"
+            file.mimeType?.startsWith("image/") == true -> "IMAGE"
+            file.mimeType?.startsWith("video/") == true -> "VIDEO"
+            file.mimeType?.startsWith("audio/") == true -> "AUDIO"
+            file.category?.contains("文档") == true -> "DOCUMENT"
+            else -> "OTHER"
+        }
+    }
+
+    private fun sourceType(file: FileEntity): String {
+        val localLocation = "${file.uri} ${file.parentUri.orEmpty()}".lowercase()
+        return when {
+            file.rootTreeUri == ShizukuQqContract.ROOT_URI ||
+                "com.tencent.mobileqq" in localLocation ||
+                "qqfile_recv" in localLocation -> "QQ"
+            "/download/" in localLocation || "/downloads/" in localLocation -> "DOWNLOADS"
+            "/document/" in localLocation || "/documents/" in localLocation -> "DOCUMENTS"
+            file.mediaStoreId != null -> "MEDIA_STORE"
+            file.rootTreeUri == RawFileScanner.ROOT_URI -> "OTHER"
+            else -> "SAF"
+        }
+    }
+
+    private fun activitySourceType(activity: FileActivityEntity): String {
+        val searchable = "${activity.fileUri} ${activity.detail}".lowercase()
+        return when {
+            "com.tencent.mobileqq" in searchable ||
+                "qqfile_recv" in searchable ||
+                "qq 接收" in searchable -> "QQ"
+            "/download" in searchable || "下载收件箱" in searchable -> "DOWNLOADS"
+            "/documents" in searchable -> "DOCUMENTS"
+            "agent" in searchable -> "AGENT"
+            activity.action == "新增" -> "SCAN"
+            activity.action in setOf(
+                "收藏", "取消收藏", "重命名", "移动", "移入回收站",
+                "恢复", "永久删除", "标记已处理", "打开",
+            ) -> "MANUAL"
+            else -> "FILEMATE"
+        }
+    }
+
+    private fun activityActionType(activity: FileActivityEntity): String = when {
+        activity.action == "新增" -> "NEW"
+        activity.action == "修改" -> "MODIFIED"
+        activity.action == "收藏" -> "FAVORITED"
+        activity.action == "取消收藏" -> "UNFAVORITED"
+        activity.action == "标记已处理" -> "PROCESSED"
+        activity.action == "重命名" -> "RENAMED"
+        activity.action == "移动" -> "MOVED"
+        activity.action == "移入回收站" -> "TRASHED"
+        activity.action == "恢复" -> "RESTORED"
+        activity.action == "永久删除" -> "PERMANENTLY_DELETED"
+        activity.action == "打开" && "压缩包" in activity.detail -> "ARCHIVE_PREVIEWED"
+        else -> "OPENED"
+    }
+
+    private fun sanitizedActivityDetail(activity: FileActivityEntity): String {
+        val detail = activity.detail.trim()
+        val lowercase = detail.lowercase()
+        val containsPath = listOf(
+            "content://",
+            "file://",
+            "/storage/",
+            "/sdcard/",
+            "android/data/",
+            ":\\",
+        ).any(lowercase::contains)
+        return if (containsPath) {
+            "本地${activity.action}操作"
+        } else {
+            detail.take(500)
+        }
+    }
+
+    private fun safeParentDisplayName(parentUri: String?): String? = parentUri
+        ?.let { value -> runCatching { Uri.parse(value).lastPathSegment }.getOrNull() }
+        ?.substringAfterLast('/')
+        ?.substringAfterLast(':')
+        ?.trim()
+        ?.take(120)
+        ?.ifBlank { null }
+
+    private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(StandardCharsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte) }
+
+    private fun nextLogicalVersion(): Long {
+        while (true) {
+            val previous = logicalVersion.get()
+            val currentTimeVersion = System.currentTimeMillis() * 1_000
+            val next = maxOf(previous + 1, currentTimeVersion)
+            if (logicalVersion.compareAndSet(previous, next)) return next
+        }
+    }
+
+    private data class PendingCloudChange(
+        val entityType: String,
+        val entityUid: String,
+        val operationType: String,
+        val clientVersion: Long,
+        val payload: JsonObject,
+    )
+
+    private data class CloudOwner(
+        val ownerKey: String,
+        val state: com.example.filemanageragent.data.local.entity.SyncStateEntity,
+    )
+}
