@@ -12,6 +12,8 @@ import com.example.filemanageragent.data.remote.FileQueryPlanDto
 import com.example.filemanageragent.data.remote.FileQueryPlanRequest
 import com.example.filemanageragent.data.remote.PlanDecision
 import com.example.filemanageragent.data.remote.PlanDecisionRequest
+import com.example.filemanageragent.data.remote.PlanExecutionStartDto
+import com.example.filemanageragent.data.remote.PlanExecutionStartRequest
 import com.example.filemanageragent.data.remote.PlanResultRequest
 import com.example.filemanageragent.data.remote.SendMessageRequest
 import com.example.filemanageragent.data.remote.UsageDto
@@ -21,6 +23,7 @@ import com.example.filemanageragent.data.remote.apiResult
 import com.example.filemanageragent.data.remote.apiUnitResult
 import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.domain.model.FileActivity
+import com.example.filemanageragent.domain.model.AgentTone
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -49,6 +52,8 @@ interface AgentRepository {
         responseMode: AgentResponseMode = AgentResponseMode.ANSWER_AND_PLAN,
         queryPlanId: String? = null,
         activityQueryPlanId: String? = null,
+        assistantTone: AgentTone = AgentTone.HUMOROUS,
+        customToneInstruction: String? = null,
     ): Result<AgentResponseDto>
 
     suspend fun createFileQueryPlan(
@@ -71,9 +76,15 @@ interface AgentRepository {
         responseMode: AgentResponseMode = AgentResponseMode.ANSWER_AND_PLAN,
         queryPlanId: String? = null,
         activityQueryPlanId: String? = null,
+        assistantTone: AgentTone = AgentTone.HUMOROUS,
+        customToneInstruction: String? = null,
     ): Flow<AgentStreamEvent>
 
     suspend fun decidePlan(planId: String, decision: PlanDecision): Result<Unit>
+    suspend fun startPlanExecution(
+        planId: String,
+        clientExecutionId: String,
+    ): Result<PlanExecutionStartDto>
     suspend fun reportPlanResult(planId: String, result: PlanResultRequest): Result<Unit>
 }
 
@@ -93,6 +104,8 @@ class BackendAgentRepository(
         responseMode: AgentResponseMode,
         queryPlanId: String?,
         activityQueryPlanId: String?,
+        assistantTone: AgentTone,
+        customToneInstruction: String?,
     ): Result<AgentResponseDto> = apiResult {
         api.sendAgentMessage(
             conversationId = conversationId,
@@ -105,6 +118,8 @@ class BackendAgentRepository(
                 responseMode,
                 queryPlanId,
                 activityQueryPlanId,
+                assistantTone,
+                customToneInstruction,
             ),
         )
     }
@@ -139,6 +154,8 @@ class BackendAgentRepository(
         responseMode: AgentResponseMode,
         queryPlanId: String?,
         activityQueryPlanId: String?,
+        assistantTone: AgentTone,
+        customToneInstruction: String?,
     ): Flow<AgentStreamEvent> = callbackFlow {
         val payload = gson.toJson(
             createRequest(
@@ -149,6 +166,8 @@ class BackendAgentRepository(
                 responseMode,
                 queryPlanId,
                 activityQueryPlanId,
+                assistantTone,
+                customToneInstruction,
             )
         )
         val request = Request.Builder()
@@ -204,6 +223,16 @@ class BackendAgentRepository(
             )
         }
 
+    override suspend fun startPlanExecution(
+        planId: String,
+        clientExecutionId: String,
+    ): Result<PlanExecutionStartDto> = apiResult {
+        api.startAgentPlanExecution(
+            planId = planId,
+            request = PlanExecutionStartRequest(clientExecutionId),
+        )
+    }
+
     override suspend fun reportPlanResult(
         planId: String,
         result: PlanResultRequest,
@@ -217,6 +246,8 @@ class BackendAgentRepository(
         responseMode: AgentResponseMode,
         queryPlanId: String?,
         activityQueryPlanId: String?,
+        assistantTone: AgentTone,
+        customToneInstruction: String?,
     ) = SendMessageRequest(
         clientMessageId = UUID.randomUUID().toString(),
         content = content.trim(),
@@ -228,6 +259,11 @@ class BackendAgentRepository(
         responseMode = responseMode,
         queryPlanId = queryPlanId?.trim()?.takeIf(String::isNotEmpty),
         activityQueryPlanId = activityQueryPlanId?.trim()?.takeIf(String::isNotEmpty),
+        assistantTone = assistantTone,
+        customToneInstruction = customToneInstruction
+            ?.trim()
+            ?.take(AgentTone.MAX_CUSTOM_INSTRUCTION_LENGTH)
+            ?.takeIf(String::isNotEmpty),
     )
 
     private fun parseEvent(type: String?, data: String): AgentStreamEvent? {

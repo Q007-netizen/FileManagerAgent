@@ -90,6 +90,48 @@ internal object LocalFileIntentDetector {
         "解释一下",
     )
 
+    private val contentCreationTerms = listOf(
+        "生成",
+        "编写",
+        "帮我写",
+        "写一个",
+        "写一份",
+        "写一段",
+        "给我一个",
+        "给我一份",
+        "给我一段",
+        "提供一个",
+        "提供一份",
+        "示例",
+        "教程",
+        "入门代码",
+        "怎么写",
+        "如何写",
+    )
+
+    private val existingFileAccessTerms = listOf(
+        "移入回收站",
+        "取消收藏",
+        "重命名",
+        "找一下",
+        "查找",
+        "搜索",
+        "找出",
+        "打开",
+        "预览",
+        "收藏",
+        "改名",
+        "删除",
+        "移动",
+        "移到",
+        "移至",
+        "放到",
+        "放进",
+        "归类",
+        "定位",
+        "分享",
+    )
+
     private val destinationMarkers = listOf(
         "重命名成",
         "重命名为",
@@ -151,6 +193,15 @@ internal object LocalFileIntentDetector {
         val asksForLocation = ("在哪" in normalized || "哪里" in normalized) &&
             (hasConcreteFile || hasGenericReference)
         val isGeneralQuestion = generalQuestionTerms.any(normalized::contains)
+        val createsContent = contentCreationTerms.any(normalized::contains)
+        val accessesExistingFile = existingFileAccessTerms.any(normalized::contains) ||
+            referencesPreviousFiles(normalized)
+
+        // “给我生成 Java 入门代码”中的“代码”是回答内容，而不是手机里的代码文件。
+        // 只有同时明确要求查找或操作已有文件时，才让这类请求进入本地文件查询阶段。
+        if (createsContent && !accessesExistingFile && !asksForLocation) {
+            return false
+        }
 
         return asksForLocation ||
             (hasAction && (hasConcreteFile || hasGenericReference)) ||

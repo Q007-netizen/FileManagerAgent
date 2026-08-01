@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.preferences.FileSortOrder
-import com.example.filemanageragent.data.repository.CloudSyncOutboxWriter
 import com.example.filemanageragent.data.repository.FileRepository
 import com.example.filemanageragent.domain.model.IndexedFile
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,7 +28,6 @@ data class FileCollectionUiState(
 class FileCollectionViewModel(
     private val repository: FileRepository,
     private val preferencesStore: AppPreferencesStore,
-    private val cloudSyncOutboxWriter: CloudSyncOutboxWriter?,
     mode: FileCollectionMode,
 ) : ViewModel() {
     private val source = when (mode) {
@@ -77,11 +75,6 @@ class FileCollectionViewModel(
     ) = viewModelScope.launch {
         preferencesStore.setFilesInCustomCategory(categoryId, fileIds, assigned)
             .onSuccess {
-                cloudSyncOutboxWriter?.enqueueCategoryMembership(
-                    categoryId = categoryId,
-                    fileIds = fileIds,
-                    assigned = assigned,
-                )
                 operation.value = OperationState(
                     message = if (assigned) "已添加到虚拟分类" else "已从虚拟分类移除",
                 )
@@ -140,14 +133,12 @@ class FileCollectionViewModel(
             repository: FileRepository,
             preferencesStore: AppPreferencesStore,
             mode: FileCollectionMode,
-            cloudSyncOutboxWriter: CloudSyncOutboxWriter? = null,
         ) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
                 FileCollectionViewModel(
                     repository,
                     preferencesStore,
-                    cloudSyncOutboxWriter,
                     mode,
                 ) as T
         }

@@ -17,6 +17,7 @@ import com.example.filemanageragent.data.preferences.TrashRetentionPeriod
 import com.example.filemanageragent.data.repository.CloudIndexSyncStatus
 import com.example.filemanageragent.data.shizuku.ShizukuAccessUiState
 import com.example.filemanageragent.data.shizuku.ShizukuConnectionStatus
+import com.example.filemanageragent.domain.model.AgentTone
 import com.example.filemanageragent.ui.feature.files.formatFileSize
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
@@ -26,8 +27,10 @@ internal fun commonProfileSettings(
     shizukuAccess: ShizukuAccessUiState,
     fileSortOrder: FileSortOrder,
     fontScale: AppFontScale,
+    agentTone: AgentTone,
     cloudSync: CloudIndexSyncStatus,
     onApiKey: () -> Unit,
+    onAgentTone: () -> Unit,
     onPermissions: () -> Unit,
     onQqFileAccess: () -> Unit,
     onSortOrder: () -> Unit,
@@ -42,6 +45,15 @@ internal fun commonProfileSettings(
         container = FileManagerColors.PurpleSoft,
         value = if (apiKeyConfigured) "已配置" else "未配置",
         onClick = onApiKey,
+    ),
+    ProfileSettingItem(
+        title = "Agent 回复语气",
+        description = "选择预设风格，或填写自定义表达方式",
+        icon = Icons.Outlined.AutoAwesome,
+        accent = FileManagerColors.Purple,
+        container = FileManagerColors.PurpleSoft,
+        value = agentTone.label,
+        onClick = onAgentTone,
     ),
     ProfileSettingItem(
         title = "云端文件索引",

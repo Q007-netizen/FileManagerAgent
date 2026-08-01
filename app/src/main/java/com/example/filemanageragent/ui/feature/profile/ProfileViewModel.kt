@@ -13,6 +13,7 @@ import com.example.filemanageragent.data.repository.CloudIndexSyncStatus
 import com.example.filemanageragent.data.scanner.RawFileScanner
 import com.example.filemanageragent.data.shizuku.ShizukuAccessManager
 import com.example.filemanageragent.data.shizuku.ShizukuAccessUiState
+import com.example.filemanageragent.domain.model.AgentTone
 import com.example.filemanageragent.domain.model.ManagedDirectory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,6 +31,8 @@ data class ProfileUiState(
     val fileSortOrder: FileSortOrder = FileSortOrder.MODIFIED_DESC,
     val fontScale: AppFontScale = AppFontScale.STANDARD,
     val trashRetentionPeriod: TrashRetentionPeriod = TrashRetentionPeriod.DAYS_30,
+    val agentTone: AgentTone = AgentTone.HUMOROUS,
+    val customAgentToneInstruction: String = "",
     val shizukuAccess: ShizukuAccessUiState = ShizukuAccessUiState(),
     val cloudSync: CloudIndexSyncStatus = CloudIndexSyncStatus(accountEnabled = false),
     val isScanning: Boolean = false,
@@ -83,6 +86,8 @@ class ProfileViewModel(
             fileSortOrder = preferences.fileSortOrder,
             fontScale = preferences.fontScale,
             trashRetentionPeriod = preferences.trashRetentionPeriod,
+            agentTone = preferences.agentTone,
+            customAgentToneInstruction = preferences.customAgentToneInstruction,
             shizukuAccess = shizukuAccess,
             cloudSync = cloudSync,
             isScanning = operation.first,
@@ -145,6 +150,14 @@ class ProfileViewModel(
     fun setTrashRetentionPeriod(value: TrashRetentionPeriod) {
         preferencesStore.setTrashRetentionPeriod(value)
         operationState.value = false to "之后移入回收站的文件将按${value.label}处理"
+    }
+
+    fun setAgentTone(
+        value: AgentTone,
+        customInstruction: String,
+    ) {
+        preferencesStore.setAgentTone(value, customInstruction)
+        operationState.value = false to "Agent 回复语气已切换为${value.label}"
     }
 
     fun purgeExpiredTrash() = viewModelScope.launch {

@@ -2,6 +2,8 @@ package com.example.filemanageragent.data.repository
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
+import com.example.filemanageragent.data.local.FileManagerDatabase
 import com.example.filemanageragent.data.local.dao.FileDao
 import com.example.filemanageragent.data.local.dao.SyncOutboxDao
 import com.example.filemanageragent.data.local.dao.SyncStateDao
@@ -20,8 +22,6 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * 将本地已经成功的文件变更追加到可靠 Outbox。
@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.withLock
  */
 class CloudSyncOutboxWriter(
     context: Context,
+    private val database: FileManagerDatabase,
     private val fileDao: FileDao,
     private val syncStateDao: SyncStateDao,
     private val outboxDao: SyncOutboxDao,
@@ -42,7 +43,10 @@ class CloudSyncOutboxWriter(
         "cloud-category-snapshot-v1",
         Context.MODE_PRIVATE,
     )
-    private val writeMutex = Mutex()
+    private val activitySnapshotPreferences = appContext.getSharedPreferences(
+        "cloud-activity-snapshot-v1",
+        Context.MODE_PRIVATE,
+    )
     private val logicalVersion = AtomicLong(System.currentTimeMillis() * 1_000)
 
     suspend fun enqueueFileUpsert(fileId: Long) {
@@ -86,7 +90,10 @@ class CloudSyncOutboxWriter(
         )
     }
 
-    suspend fun enqueueActivities(activities: Collection<FileActivityEntity>) {
+    suspend fun enqueueActivities(
+        activities: Collection<FileActivityEntity>,
+        scheduleSync: Boolean = true,
+    ) {
         if (activities.isEmpty()) return
         enqueue(
             activities.distinctBy(FileActivityEntity::activityUid).map { activity ->
@@ -106,11 +113,15 @@ class CloudSyncOutboxWriter(
                         addProperty("clientVersion", activity.syncVersion.coerceAtLeast(1))
                     },
                 )
-            }
+            },
+            scheduleSync = scheduleSync,
         )
     }
 
-    suspend fun enqueueCategoryUpsert(category: CustomFileCategory) {
+    suspend fun enqueueCategoryUpsert(
+        category: CustomFileCategory,
+        scheduleSync: Boolean = true,
+    ) {
         val version = nextLogicalVersion()
         enqueue(
             listOf(
@@ -129,7 +140,8 @@ class CloudSyncOutboxWriter(
                 categoryId = category.id,
                 fileIds = category.fileIds,
                 assigned = true,
-            )
+            ),
+            scheduleSync = scheduleSync,
         )
     }
 
@@ -173,9 +185,15 @@ class CloudSyncOutboxWriter(
         val files = fileDao.findAnyByIds(fileIds.distinct())
         return files.distinctBy(FileEntity::fileUid).map { file ->
                 val version = nextLogicalVersion()
+                // V4 的 relation_uid 是 CHAR(36)，不能直接使用
+                // "categoryUid:fileUid" 这种 73 字符组合键。
+                val relationUid = UUID.nameUUIDFromBytes(
+                    "CATEGORY_FILE:$categoryId:${file.fileUid}"
+                        .toByteArray(StandardCharsets.UTF_8)
+                ).toString()
                 PendingCloudChange(
                     entityType = "CATEGORY_FILE",
-                    entityUid = "$categoryId:${file.fileUid}",
+                    entityUid = relationUid,
                     operationType = if (assigned) "UPSERT" else "DELETE",
                     clientVersion = version,
                     payload = JsonObject().apply {
@@ -210,18 +228,54 @@ class CloudSyncOutboxWriter(
                 "${category.id}:${category.name}:$members"
             }
         val snapshotHash = sha256(snapshot)
-        val preferenceKey = sha256(owner.ownerKey)
+        val preferenceKey = snapshotPreferenceKey(owner)
         if (categorySnapshotPreferences.getString(preferenceKey, null) == snapshotHash) return
 
-        categories.forEach { enqueueCategoryUpsert(it) }
+        // 当前方法由同步 Worker 调用，快照入队后由本轮继续上传，
+        // 不应再次调度并替换正在运行的 Worker。
+        categories.forEach { enqueueCategoryUpsert(it, scheduleSync = false) }
         categorySnapshotPreferences.edit().putString(preferenceKey, snapshotHash).apply()
     }
 
-    private suspend fun enqueue(changes: List<PendingCloudChange>) {
+    /**
+     * 固定账号第一次完成文件基线后，把此前已经存在的本地时间线补入 Outbox。
+     *
+     * 后续活动在产生时实时入队，因此历史快照按账号只执行一次。若进程在入队后、
+     * 标记落盘前退出，服务端会使用 activityUid 和 clientVersion 幂等忽略重试。
+     */
+    suspend fun reconcileActivitySnapshot(activities: List<FileActivityEntity>) {
         val owner = currentOwner() ?: return
-        writeMutex.withLock {
+        val preferenceKey = snapshotPreferenceKey(owner)
+        if (activitySnapshotPreferences.getBoolean(preferenceKey, false)) return
+
+        // 当前方法由同步 Worker 调用，避免历史快照入队时递归替换自身。
+        enqueueActivities(activities, scheduleSync = false)
+        activitySnapshotPreferences.edit().putBoolean(preferenceKey, true).apply()
+    }
+
+    /**
+     * 服务端要求重新建立文件基线时，云端可能已经不存在旧分类和时间线数据。
+     * 清除当前 generation 的本地完成标记，确保文件基线完成后重新补传两类快照。
+     */
+    suspend fun resetSnapshotMarkersForCurrentGeneration() {
+        val owner = currentOwner() ?: return
+        val preferenceKey = snapshotPreferenceKey(owner)
+        categorySnapshotPreferences.edit().remove(preferenceKey).apply()
+        activitySnapshotPreferences.edit().remove(preferenceKey).apply()
+    }
+
+    private suspend fun enqueue(
+        changes: List<PendingCloudChange>,
+        scheduleSync: Boolean = true,
+    ) {
+        val owner = currentOwner() ?: return
+        var inserted = false
+        // Room 的写事务同时承担序号分配锁，避免“先算 maxSequence、后插入”
+        // 在并发收藏/扫描时生成重复 clientSequence。
+        database.withTransaction {
+            val currentState = syncStateDao.find(owner.ownerKey) ?: return@withTransaction
             var sequence = maxOf(
-                owner.state.lastClientSequence,
+                currentState.lastClientSequence,
                 outboxDao.maxSequence(owner.ownerKey),
             )
             changes.forEach { change ->
@@ -242,8 +296,9 @@ class CloudSyncOutboxWriter(
                     )
                 )
             }
+            inserted = changes.isNotEmpty()
         }
-        CloudIndexSyncScheduler.enqueueNow(appContext)
+        if (inserted && scheduleSync) CloudIndexSyncScheduler.enqueueNow(appContext)
     }
 
     private suspend fun currentOwner(): CloudOwner? {
@@ -384,6 +439,10 @@ class CloudSyncOutboxWriter(
             if (logicalVersion.compareAndSet(previous, next)) return next
         }
     }
+
+    private fun snapshotPreferenceKey(owner: CloudOwner): String = sha256(
+        "${owner.ownerKey}:${owner.state.generationId}"
+    )
 
     private data class PendingCloudChange(
         val entityType: String,

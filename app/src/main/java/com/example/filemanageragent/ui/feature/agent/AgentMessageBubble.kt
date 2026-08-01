@@ -35,7 +35,7 @@ internal fun AgentMessageBubble(
             AgentAvatar()
         }
 
-        Surface(
+        Column(
             modifier = if (isUser) {
                 Modifier.widthIn(max = 300.dp)
             } else {
@@ -44,44 +44,72 @@ internal fun AgentMessageBubble(
                     .weight(weight = 1f, fill = false)
                     .widthIn(max = 280.dp)
             },
-            color = if (isUser) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.primaryContainer
-            },
-            contentColor = if (isUser) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            },
-            shape = if (isUser) UserBubbleShape else AssistantBubbleShape,
-            border = if (isUser) {
-                null
-            } else {
-                BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                )
-            },
-            tonalElevation = 0.dp,
+            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(
-                    horizontal = 14.dp,
-                    vertical = 11.dp,
-                ),
-            ) {
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
+            if (message.attachments.isNotEmpty()) {
+                AgentMessageAttachments(attachments = message.attachments)
+            }
+            if (message.content.isNotBlank() || message.action != null) {
+                AgentMessageTextBubble(
+                    message = message,
+                    onConfigureApiKey = onConfigureApiKey,
                 )
-                if (message.action == AgentChatAction.CONFIGURE_API_KEY) {
-                    TextButton(
-                        onClick = onConfigureApiKey,
-                        modifier = Modifier.padding(top = 4.dp),
-                    ) {
-                        Text("去配置 API Key")
-                    }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentMessageTextBubble(
+    message: AgentChatEntry,
+    onConfigureApiKey: () -> Unit,
+) {
+    val isUser = message.isUser
+    Surface(
+        color = if (isUser) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        contentColor = if (isUser) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        },
+        shape = if (isUser) UserBubbleShape else AssistantBubbleShape,
+        border = if (isUser) {
+            null
+        } else {
+            BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+            )
+        },
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = 14.dp,
+                vertical = 11.dp,
+            ),
+        ) {
+            if (message.content.isNotBlank()) {
+                if (isUser) {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    AgentMarkdownText(text = message.content)
+                }
+            }
+            if (message.action == AgentChatAction.CONFIGURE_API_KEY) {
+                TextButton(
+                    onClick = onConfigureApiKey,
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Text("去配置 API Key")
                 }
             }
         }

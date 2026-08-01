@@ -2,6 +2,7 @@ package com.example.filemanageragent.data.repository
 
 import android.net.Uri
 import com.example.filemanageragent.BuildConfig
+import com.example.filemanageragent.data.local.dao.FileActivityDao
 import com.example.filemanageragent.data.local.dao.FileDao
 import com.example.filemanageragent.data.local.dao.SyncOutboxDao
 import com.example.filemanageragent.data.local.dao.SyncStateDao
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.flowOf
 class CloudIndexSyncRepository(
     private val api: FileMateApiService,
     private val fileDao: FileDao,
+    private val activityDao: FileActivityDao,
     private val syncStateDao: SyncStateDao,
     private val outboxDao: SyncOutboxDao,
     private val sessionStore: SecureSessionStore,
@@ -83,9 +85,24 @@ class CloudIndexSyncRepository(
         val principalId = session.principalId ?: return@runCatching baseline
         val ownerKey = "ACCOUNT:$principalId"
         outboxWriter.reconcileCategorySnapshot(
-            preferencesStore.state.value.customFileCategories,
+            preferencesStore.currentCustomFileCategories(),
+        )
+        outboxWriter.reconcileActivitySnapshot(
+            activityDao.findRecent(ACTIVITY_SNAPSHOT_LIMIT),
         )
         syncPendingChanges(ownerKey, syncStateDao.find(ownerKey) ?: return@runCatching baseline)
+    }
+
+    /**
+     * Worker 每轮达到批次上限后用它判断是否需要继续排队。
+     * 只检查当前固定账号，退出登录后不会替旧账号继续上传。
+     */
+    suspend fun pendingChangeCount(): Int {
+        val session = sessionStore.read()
+            ?.takeIf { it.principalType == PrincipalType.ACCOUNT }
+            ?: return 0
+        val principalId = session.principalId ?: return 0
+        return outboxDao.pendingCount("ACCOUNT:$principalId")
     }
 
     suspend fun syncBaseline(): Result<DeviceSyncStateDto?> = runCatching {
@@ -111,6 +128,8 @@ class CloudIndexSyncRepository(
             if (registered.baselineStatus == "COMPLETED") {
                 return@runCatching registered
             }
+            // 服务端重新要求基线，说明旧的云端分类/时间线快照也不能继续视为有效。
+            outboxWriter.resetSnapshotMarkersForCurrentGeneration()
 
             // 首次基线是一个稳定快照：先固定文件列表、逐项哈希，再开始分批上传。
             val files = fileDao.allPresentForBaseline()
@@ -205,6 +224,8 @@ class CloudIndexSyncRepository(
         initialState: SyncStateEntity,
     ): DeviceSyncStateDto {
         var state = initialState
+        var terminalFailure: String? = null
+        repairLegacyCategoryFileEntityUids(ownerKey)
         repeat(MAX_INCREMENTAL_BATCHES_PER_RUN) {
             val queued = outboxDao.pending(
                 ownerKey = ownerKey,
@@ -251,28 +272,44 @@ class CloudIndexSyncRepository(
             val resultsById = remote.results.associateBy { it.clientChangeId }
             val appliedIds = mutableListOf<String>()
             val missingIds = mutableListOf<String>()
+            val terminalErrors = mutableListOf<String>()
             pending.forEach { local ->
                 when (val result = resultsById[local.clientChangeId]) {
                     null -> missingIds += local.clientChangeId
                     else -> when (result.status) {
                         SyncChangeResultStatus.APPLIED,
                         SyncChangeResultStatus.IGNORED -> appliedIds += local.clientChangeId
-                        SyncChangeResultStatus.CONFLICT -> outboxDao.markTerminal(
-                            ownerKey,
-                            local.clientChangeId,
-                            "CONFLICT",
-                            result.message ?: result.errorCode ?: "云端索引版本冲突",
-                        )
-                        SyncChangeResultStatus.REJECTED -> outboxDao.markTerminal(
-                            ownerKey,
-                            local.clientChangeId,
-                            "REJECTED",
-                            result.message ?: result.errorCode ?: "云端拒绝该变更",
-                        )
+                        SyncChangeResultStatus.CONFLICT -> {
+                            val message = result.message
+                                ?: result.errorCode
+                                ?: "云端索引版本冲突"
+                            terminalErrors += "${local.entityType}: $message"
+                            outboxDao.markTerminal(
+                                ownerKey,
+                                local.clientChangeId,
+                                "CONFLICT",
+                                message,
+                            )
+                        }
+                        SyncChangeResultStatus.REJECTED -> {
+                            val message = result.message
+                                ?: result.errorCode
+                                ?: "云端拒绝该变更"
+                            terminalErrors += "${local.entityType}: $message"
+                            outboxDao.markTerminal(
+                                ownerKey,
+                                local.clientChangeId,
+                                "REJECTED",
+                                message,
+                            )
+                        }
                     }
                 }
             }
             if (appliedIds.isNotEmpty()) outboxDao.markApplied(ownerKey, appliedIds)
+            if (terminalFailure == null && terminalErrors.isNotEmpty()) {
+                terminalFailure = terminalErrors.first().take(500)
+            }
             if (missingIds.isNotEmpty()) {
                 outboxDao.markRetry(
                     ownerKey = ownerKey,
@@ -288,7 +325,11 @@ class CloudIndexSyncRepository(
                 lastSyncAtMillis = remote.lastSyncAt
                     ?.let { value -> runCatching { Instant.parse(value).toEpochMilli() }.getOrNull() }
                     ?: System.currentTimeMillis(),
-                lastError = if (missingIds.isEmpty()) null else "部分变更等待重试",
+                lastError = when {
+                    terminalFailure != null -> terminalFailure
+                    missingIds.isNotEmpty() -> "部分变更等待重试"
+                    else -> null
+                },
             )
             syncStateDao.upsert(state)
             if (missingIds.isNotEmpty()) {
@@ -297,6 +338,52 @@ class CloudIndexSyncRepository(
         }
         return state.toRemoteDto()
     }
+
+    /**
+     * 早期版本使用 "categoryUid:fileUid" 作为 CATEGORY_FILE.entityUid，
+     * 但后端协议和 MySQL relation_uid 都要求 36 位 UUID。这里保持原序号和
+     * clientChangeId 不变，仅根据 payload 中两个稳定 UUID 原地修复实体 ID。
+     */
+    private suspend fun repairLegacyCategoryFileEntityUids(ownerKey: String) {
+        outboxDao.pendingCategoryFileChanges(ownerKey).forEach { change ->
+            if (canonicalUuidOrNull(change.entityUid) != null) return@forEach
+
+            val payload = runCatching {
+                gson.fromJson(change.payloadJson, com.google.gson.JsonObject::class.java)
+            }.getOrElse {
+                error("旧虚拟分类同步记录无法解析，请重新创建该分类")
+            }
+            val categoryUid = payload.get("categoryUid")
+                ?.takeIf { it.isJsonPrimitive }
+                ?.asString
+                ?.also(::requireUuid)
+                ?: error("旧虚拟分类同步记录缺少 categoryUid")
+            val fileUid = payload.get("fileUid")
+                ?.takeIf { it.isJsonPrimitive }
+                ?.asString
+                ?.also(::requireUuid)
+                ?: error("旧虚拟分类同步记录缺少 fileUid")
+            val repairedUid = UUID.nameUUIDFromBytes(
+                "CATEGORY_FILE:$categoryUid:$fileUid".toByteArray(StandardCharsets.UTF_8)
+            ).toString()
+            outboxDao.repairCategoryFileEntityUid(
+                ownerKey = ownerKey,
+                changeId = change.clientChangeId,
+                entityUid = repairedUid,
+            )
+        }
+    }
+
+    private fun requireUuid(value: String) {
+        if (canonicalUuidOrNull(value) == null) {
+            error("旧虚拟分类同步记录包含无效 UUID")
+        }
+    }
+
+    private fun canonicalUuidOrNull(value: String): UUID? =
+        runCatching { UUID.fromString(value) }
+            .getOrNull()
+            ?.takeIf { parsed -> parsed.toString().equals(value, ignoreCase = true) }
 
     private fun SyncStateEntity.toRemoteDto() = DeviceSyncStateDto(
         deviceId = deviceId,
@@ -430,6 +517,7 @@ class CloudIndexSyncRepository(
 
     private companion object {
         const val BATCH_SIZE = 100
+        const val ACTIVITY_SNAPSHOT_LIMIT = 2_000
         const val MAX_INCREMENTAL_BATCHES_PER_RUN = 10
         const val RETRY_DELAY_MILLIS = 30_000L
     }

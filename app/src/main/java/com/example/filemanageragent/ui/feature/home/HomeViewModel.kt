@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.repository.FileRepository
-import com.example.filemanageragent.data.repository.CloudSyncOutboxWriter
 import com.example.filemanageragent.domain.model.FileActivity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,7 +32,6 @@ private data class HomeFileMetrics(
 class HomeViewModel(
     private val repository: FileRepository,
     private val preferencesStore: AppPreferencesStore,
-    private val cloudSyncOutboxWriter: CloudSyncOutboxWriter,
 ) : ViewModel() {
     private val dayStart = MutableStateFlow(startOfToday())
     private val mutableCategoryMessage = MutableStateFlow<String?>(null)
@@ -150,7 +148,6 @@ class HomeViewModel(
     ) = viewModelScope.launch {
         preferencesStore.addCustomFileCategory(name)
             .onSuccess { category ->
-                cloudSyncOutboxWriter.enqueueCategoryUpsert(category)
                 mutableCategoryMessage.value = "已创建虚拟分类“${category.name}”"
             }
             .onFailure { error ->
@@ -159,15 +156,13 @@ class HomeViewModel(
     }
 
     fun deleteCustomCategory(categoryId: String) = viewModelScope.launch {
-        val category = preferencesStore.state.value.customFileCategories
-            .firstOrNull { it.id == categoryId }
-        if (category == null) {
-            mutableCategoryMessage.value = "分类不存在或已被删除"
-            return@launch
-        }
         preferencesStore.removeCustomFileCategory(categoryId)
-        cloudSyncOutboxWriter.enqueueCategoryDelete(category)
-        mutableCategoryMessage.value = "已删除虚拟分类“${category.name}”"
+            .onSuccess { category ->
+                mutableCategoryMessage.value = "已删除虚拟分类“${category.name}”"
+            }
+            .onFailure { error ->
+                mutableCategoryMessage.value = error.message ?: "删除分类失败"
+            }
     }
 
     fun clearCategoryMessage() {
@@ -185,11 +180,10 @@ class HomeViewModel(
         fun factory(
             repository: FileRepository,
             preferencesStore: AppPreferencesStore,
-            cloudSyncOutboxWriter: CloudSyncOutboxWriter,
         ) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                HomeViewModel(repository, preferencesStore, cloudSyncOutboxWriter) as T
+                HomeViewModel(repository, preferencesStore) as T
         }
 
         private fun formatBytes(bytes: Long): String = when {

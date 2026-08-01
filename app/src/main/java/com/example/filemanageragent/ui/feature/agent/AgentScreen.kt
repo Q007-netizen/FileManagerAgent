@@ -63,7 +63,6 @@ import com.example.filemanageragent.data.repository.AgentRepository
 import com.example.filemanageragent.data.repository.AgentMessageFileRepository
 import com.example.filemanageragent.data.repository.AttachmentRepository
 import com.example.filemanageragent.data.repository.ConversationRepository
-import com.example.filemanageragent.data.repository.CloudSyncOutboxWriter
 import com.example.filemanageragent.data.remote.AttachmentDto
 import com.example.filemanageragent.data.remote.AgentAction
 import com.example.filemanageragent.data.remote.AgentPlanDto
@@ -92,7 +91,6 @@ fun AgentScreen(
     agentMessageFileRepository: AgentMessageFileRepository,
     apiKeyStore: SecureApiKeyStore,
     preferencesStore: AppPreferencesStore,
-    cloudSyncOutboxWriter: CloudSyncOutboxWriter,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenDetails: (Long) -> Unit,
@@ -108,7 +106,6 @@ fun AgentScreen(
             agentMessageFileRepository = agentMessageFileRepository,
             apiKeyStore = apiKeyStore,
             preferencesStore = preferencesStore,
-            cloudSyncOutboxWriter = cloudSyncOutboxWriter,
         )
     ),
 ) {
@@ -128,7 +125,13 @@ fun AgentScreen(
         yield()
         val targetIndex = conversationListState.layoutInfo.totalItemsCount - 1
         if (targetIndex >= 0) {
-            conversationListState.animateScrollToItem(targetIndex)
+            try {
+                conversationListState.animateScrollToItem(targetIndex)
+            } catch (_: IndexOutOfBoundsException) {
+                // The list can shrink while a different conversation is being restored.
+            } catch (_: IllegalArgumentException) {
+                // Ignore a stale layout index and let the next state update scroll again.
+            }
         }
     }
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->

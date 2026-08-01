@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
-import com.example.filemanageragent.data.repository.CloudSyncOutboxWriter
 import com.example.filemanageragent.data.repository.FileRepository
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
@@ -28,7 +27,6 @@ import com.example.filemanageragent.ui.theme.FileManagerColors
 fun HomeRoute(
     repository: FileRepository,
     preferencesStore: AppPreferencesStore,
-    cloudSyncOutboxWriter: CloudSyncOutboxWriter,
     onOpenAgent: () -> Unit,
     onOpenInbox: () -> Unit,
     onOpenTrash: () -> Unit,
@@ -40,7 +38,7 @@ fun HomeRoute(
     onOpenCategory: (String) -> Unit,
     onOpenCustomCategory: (String) -> Unit,
     viewModel: HomeViewModel = viewModel(
-        factory = HomeViewModel.factory(repository, preferencesStore, cloudSyncOutboxWriter),
+        factory = HomeViewModel.factory(repository, preferencesStore),
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()

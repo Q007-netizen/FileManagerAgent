@@ -44,7 +44,6 @@ fun FileManagerNavHost(
             HomeRoute(
                 repository = container.fileRepository,
                 preferencesStore = container.preferencesStore,
-                cloudSyncOutboxWriter = container.cloudSyncOutboxWriter,
                 onOpenAgent = { navController.navigate(DetailRoutes.Agent) },
                 onOpenInbox = { navController.navigate(AppDestination.Inbox.route) },
                 onOpenTrash = { navController.navigate(AppDestination.Trash.route) },
@@ -112,7 +111,6 @@ fun FileManagerNavHost(
                 agentMessageFileRepository = container.agentMessageFileRepository,
                 apiKeyStore = container.apiKeyStore,
                 preferencesStore = container.preferencesStore,
-                cloudSyncOutboxWriter = container.cloudSyncOutboxWriter,
                 onBack = navController::navigateUp,
                 onOpenApiKey = { navController.navigate(DetailRoutes.ApiKey) },
                 onOpenDetails = { navController.navigate(DetailRoutes.fileDetail(it)) },
@@ -151,7 +149,6 @@ fun FileManagerNavHost(
                     mode = FileCollectionMode.ALL,
                     repository = container.fileRepository,
                     preferencesStore = container.preferencesStore,
-                    cloudSyncOutboxWriter = container.cloudSyncOutboxWriter,
                     onBack = navController::navigateUp,
                     onOpenDetails = { navController.navigate(DetailRoutes.fileDetail(it)) },
                     onPreviewFile = { navController.navigate(DetailRoutes.filePreview(it)) },

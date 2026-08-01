@@ -147,6 +147,12 @@ interface FileMateApiService {
         @Body request: PlanDecisionRequest,
     ): ApiEnvelope<Unit>
 
+    @POST("agent/plans/{planId}/execution")
+    suspend fun startAgentPlanExecution(
+        @Path("planId") planId: String,
+        @Body request: PlanExecutionStartRequest,
+    ): ApiEnvelope<PlanExecutionStartDto>
+
     @POST("agent/plans/{planId}/result")
     suspend fun reportAgentPlanResult(
         @Path("planId") planId: String,

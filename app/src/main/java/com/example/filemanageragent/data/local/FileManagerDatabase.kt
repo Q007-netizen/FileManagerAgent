@@ -4,12 +4,15 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import com.example.filemanageragent.data.local.dao.AgentMessageFileDao
+import com.example.filemanageragent.data.local.dao.CustomCategoryDao
 import com.example.filemanageragent.data.local.dao.FileActivityDao
 import com.example.filemanageragent.data.local.dao.FileDao
 import com.example.filemanageragent.data.local.dao.ManagedDirectoryDao
 import com.example.filemanageragent.data.local.dao.SyncOutboxDao
 import com.example.filemanageragent.data.local.dao.SyncStateDao
 import com.example.filemanageragent.data.local.entity.AgentMessageFileEntity
+import com.example.filemanageragent.data.local.entity.CustomCategoryEntity
+import com.example.filemanageragent.data.local.entity.CustomCategoryFileEntity
 import com.example.filemanageragent.data.local.entity.FileActivityEntity
 import com.example.filemanageragent.data.local.entity.FileEntity
 import com.example.filemanageragent.data.local.entity.ManagedDirectoryEntity
@@ -27,8 +30,10 @@ import com.example.filemanageragent.data.local.entity.TrashEntity
         AgentMessageFileEntity::class,
         SyncStateEntity::class,
         SyncOutboxEntity::class,
+        CustomCategoryEntity::class,
+        CustomCategoryFileEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class FileManagerDatabase : RoomDatabase() {
@@ -39,6 +44,7 @@ abstract class FileManagerDatabase : RoomDatabase() {
     abstract fun agentMessageFileDao(): AgentMessageFileDao
     abstract fun syncStateDao(): SyncStateDao
     abstract fun syncOutboxDao(): SyncOutboxDao
+    abstract fun customCategoryDao(): CustomCategoryDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -243,6 +249,44 @@ abstract class FileManagerDatabase : RoomDatabase() {
                 database.execSQL(
                     "CREATE INDEX index_sync_outbox_status_nextAttemptAtMillis " +
                         "ON sync_outbox(status, nextAttemptAtMillis)"
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_categories (
+                        categoryUid TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        syncVersion INTEGER NOT NULL,
+                        PRIMARY KEY(categoryUid)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_category_files (
+                        categoryUid TEXT NOT NULL,
+                        fileUid TEXT NOT NULL,
+                        assignedAtMillis INTEGER NOT NULL,
+                        syncVersion INTEGER NOT NULL,
+                        PRIMARY KEY(categoryUid, fileUid),
+                        FOREIGN KEY(categoryUid) REFERENCES custom_categories(categoryUid)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_custom_category_files_categoryUid " +
+                        "ON custom_category_files(categoryUid)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_custom_category_files_fileUid " +
+                        "ON custom_category_files(fileUid)"
                 )
             }
         }

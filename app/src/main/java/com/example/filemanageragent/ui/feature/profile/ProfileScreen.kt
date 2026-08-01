@@ -94,6 +94,7 @@ fun ProfileScreen(
     var showQqFileAccessDialog by remember { mutableStateOf(false) }
     var showSortOrderDialog by remember { mutableStateOf(false) }
     var showDisplaySettingsDialog by remember { mutableStateOf(false) }
+    var showAgentToneDialog by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showTrashSettingsDialog by remember { mutableStateOf(false) }
     var infoDialog by remember { mutableStateOf<ProfileDialogContent?>(null) }
@@ -148,8 +149,10 @@ fun ProfileScreen(
         shizukuAccess = state.shizukuAccess,
         fileSortOrder = state.fileSortOrder,
         fontScale = state.fontScale,
+        agentTone = state.agentTone,
         cloudSync = state.cloudSync,
         onApiKey = onApiKey,
+        onAgentTone = { showAgentToneDialog = true },
         onPermissions = { showPermissionDialog = true },
         onQqFileAccess = {
             viewModel.refreshShizukuAccess()
@@ -286,6 +289,17 @@ fun ProfileScreen(
             selected = state.fontScale,
             onSelect = viewModel::setFontScale,
             onDismiss = { showDisplaySettingsDialog = false },
+        )
+    }
+    if (showAgentToneDialog) {
+        AgentToneSettingsDialog(
+            selected = state.agentTone,
+            customInstruction = state.customAgentToneInstruction,
+            onSave = { tone, instruction ->
+                viewModel.setAgentTone(tone, instruction)
+                showAgentToneDialog = false
+            },
+            onDismiss = { showAgentToneDialog = false },
         )
     }
     infoDialog?.let { dialog ->

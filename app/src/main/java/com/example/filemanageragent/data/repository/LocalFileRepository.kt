@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
+import androidx.room.withTransaction
+import com.example.filemanageragent.data.local.FileManagerDatabase
 import com.example.filemanageragent.data.local.dao.FileActivityDao
 import com.example.filemanageragent.data.local.dao.FileDao
 import com.example.filemanageragent.data.local.dao.ManagedDirectoryDao
@@ -52,6 +54,7 @@ import java.util.zip.ZipFile
 
 class LocalFileRepository(
     private val context: Context,
+    private val database: FileManagerDatabase,
     private val fileDao: FileDao,
     private val activityDao: FileActivityDao,
     private val directoryDao: ManagedDirectoryDao,
@@ -234,11 +237,13 @@ class LocalFileRepository(
                 "该系统目录不能从这里移除"
             }
             val removedFiles = fileDao.filesForRoot(treeUri).filter(FileEntity::exists)
-            fileDao.markRootMissing(treeUri)
-            cloudSyncOutboxWriter.enqueueFileDeletes(
-                removedFiles.map { it.copy(syncVersion = it.syncVersion + 1, exists = false) }
-            )
-            directoryDao.deleteByTreeUri(treeUri)
+            database.withTransaction {
+                fileDao.markRootMissing(treeUri)
+                cloudSyncOutboxWriter.enqueueFileDeletes(
+                    removedFiles.map { it.copy(syncVersion = it.syncVersion + 1, exists = false) }
+                )
+                directoryDao.deleteByTreeUri(treeUri)
+            }
             val uri = Uri.parse(treeUri)
             runCatching {
                 context.contentResolver.releasePersistableUriPermission(
@@ -258,8 +263,14 @@ class LocalFileRepository(
     private suspend fun scanDirectoryInternal(treeUri: String, baseline: Boolean): Result<Int> = withContext(Dispatchers.IO) {
         scanMutex.withLock { runCatching {
             if (hasFullStorageAccess() && directoryDao.findByTreeUri(RawFileScanner.ROOT_URI) != null) {
-                fileDao.markRootMissing(treeUri)
-                directoryDao.updateScannedAt(treeUri, System.currentTimeMillis())
+                val removed = fileDao.filesForRoot(treeUri).filter(FileEntity::exists)
+                database.withTransaction {
+                    fileDao.markRootMissing(treeUri)
+                    cloudSyncOutboxWriter.enqueueFileDeletes(
+                        removed.map { it.copy(syncVersion = it.syncVersion + 1, exists = false) }
+                    )
+                    directoryDao.updateScannedAt(treeUri, System.currentTimeMillis())
+                }
                 return@runCatching 0
             }
             val scanStartedAt = System.currentTimeMillis()
@@ -274,8 +285,6 @@ class LocalFileRepository(
                 lastSuccessfulScanAtMillis = managedDirectory?.lastScannedAtMillis,
                 scanStartedAtMillis = scanStartedAt,
             )
-            fileDao.replaceRootSnapshot(treeUri, scannedFiles)
-            enqueueScanFileChanges(existing, scannedFiles)
             val newFiles = scannedFiles.filter { scanned ->
                 !scanned.isProcessed && existing[scanned.uri]?.discoveredAtMillis != scanned.discoveredAtMillis
             }
@@ -284,15 +293,21 @@ class LocalFileRepository(
                     previous.sizeBytes != scanned.sizeBytes || previous.modifiedAtMillis != scanned.modifiedAtMillis
                 } == true
             }
-            if (!baseline) {
-                val activities = newFiles.take(500).map {
+            val activities = if (!baseline) {
+                newFiles.take(500).map {
                     fileActivity("新增", it, formatBytes(it.sizeBytes), it.discoveredAtMillis)
                 } + modifiedFiles.take(500).map {
                     fileActivity("修改", it, formatBytes(it.sizeBytes))
                 }
-                if (activities.isNotEmpty()) insertActivities(activities)
+            } else {
+                emptyList()
             }
-            directoryDao.updateScannedAt(treeUri, scanStartedAt)
+            database.withTransaction {
+                fileDao.replaceRootSnapshot(treeUri, scannedFiles)
+                enqueueScanFileChanges(existing, scannedFiles)
+                insertActivities(activities)
+                directoryDao.updateScannedAt(treeUri, scanStartedAt)
+            }
             scannedFiles.size
         } }
     }
@@ -324,32 +339,31 @@ class LocalFileRepository(
                 }
                 .map { it.id }
 
-            fileDao.applyMediaStoreChanges(
-                missingIds = missingDatabaseIds,
-                changedFiles = result.changedFiles,
-            )
-            val persistedChanged = fileDao.findByUids(result.changedFiles.map(FileEntity::fileUid))
-            cloudSyncOutboxWriter.enqueueFileUpserts(
-                persistedChanged.filter { current ->
-                    val previous = existingByUri[current.uri]
-                        ?: current.mediaStoreId?.let(existingByMediaStoreId::get)
-                    previous == null ||
-                        !previous.exists ||
-                        previous.sizeBytes != current.sizeBytes ||
-                        previous.modifiedAtMillis != current.modifiedAtMillis
-                }
-            )
             val missingUids = existingMediaRows
                 .filter { it.id in missingDatabaseIds }
                 .map(FileEntity::fileUid)
-            if (missingUids.isNotEmpty()) {
-                cloudSyncOutboxWriter.enqueueFileDeletes(fileDao.findByUids(missingUids))
-            }
-
             val newFiles = result.changedFiles.filter { scanned ->
                 !scanned.isProcessed && existingByUri[scanned.uri] == null
             }
-            if (newFiles.isNotEmpty()) {
+            database.withTransaction {
+                fileDao.applyMediaStoreChanges(
+                    missingIds = missingDatabaseIds,
+                    changedFiles = result.changedFiles,
+                )
+                val persistedChanged = fileDao.findByUids(result.changedFiles.map(FileEntity::fileUid))
+                cloudSyncOutboxWriter.enqueueFileUpserts(
+                    persistedChanged.filter { current ->
+                        val previous = existingByUri[current.uri]
+                            ?: current.mediaStoreId?.let(existingByMediaStoreId::get)
+                        previous == null ||
+                            !previous.exists ||
+                            previous.sizeBytes != current.sizeBytes ||
+                            previous.modifiedAtMillis != current.modifiedAtMillis
+                    }
+                )
+                if (missingUids.isNotEmpty()) {
+                    cloudSyncOutboxWriter.enqueueFileDeletes(fileDao.findByUids(missingUids))
+                }
                 insertActivities(
                     newFiles.take(500).map {
                         fileActivity("新增", it, formatBytes(it.sizeBytes), it.discoveredAtMillis)
@@ -378,23 +392,13 @@ class LocalFileRepository(
                 lastSuccessfulScanAtMillis = managedRoot?.lastScannedAtMillis,
                 scanStartedAtMillis = scanStartedAt,
             )
-            fileDao.replaceRootSnapshot(RawFileScanner.ROOT_URI, scannedFiles)
-            enqueueScanFileChanges(existing, scannedFiles)
-            // Full-storage access is authoritative for shared storage. Keep SAF registrations,
-            // but hide their overlapping rows until full-storage access is revoked.
-            directoryDao.getAll()
+            val overlappingRoots = directoryDao.getAll()
                 .asSequence()
                 .map { it.treeUri }
                 .filter { it != RawFileScanner.ROOT_URI && it != ShizukuQqContract.ROOT_URI }
-                .forEach { fileDao.markRootMissing(it) }
-            directoryDao.upsert(
-                ManagedDirectoryEntity(
-                    treeUri = RawFileScanner.ROOT_URI,
-                    displayName = "共享存储（完整管理）",
-                    grantedAtMillis = managedRoot?.grantedAtMillis ?: scanStartedAt,
-                    lastScannedAtMillis = scanStartedAt,
-                )
-            )
+                .toList()
+            val overlappingFiles = overlappingRoots
+                .flatMap { root -> fileDao.filesForRoot(root).filter(FileEntity::exists) }
             val newFiles = scannedFiles.filter { scanned ->
                 !scanned.isProcessed && existing[scanned.uri]?.discoveredAtMillis != scanned.discoveredAtMillis
             }
@@ -403,13 +407,34 @@ class LocalFileRepository(
                     previous.sizeBytes != scanned.sizeBytes || previous.modifiedAtMillis != scanned.modifiedAtMillis
                 } == true
             }
-            if (!baseline) {
-                val activities = newFiles.take(500).map {
+            val activities = if (!baseline) {
+                newFiles.take(500).map {
                     fileActivity("新增", it, formatBytes(it.sizeBytes), it.discoveredAtMillis)
                 } + modifiedFiles.take(500).map {
                     fileActivity("修改", it, formatBytes(it.sizeBytes))
                 }
-                if (activities.isNotEmpty()) insertActivities(activities)
+            } else {
+                emptyList()
+            }
+            database.withTransaction {
+                fileDao.replaceRootSnapshot(RawFileScanner.ROOT_URI, scannedFiles)
+                enqueueScanFileChanges(existing, scannedFiles)
+                // 完整存储扫描成为权威来源后，旧 SAF 重叠记录也必须同步为删除。
+                overlappingRoots.forEach { fileDao.markRootMissing(it) }
+                cloudSyncOutboxWriter.enqueueFileDeletes(
+                    overlappingFiles.map {
+                        it.copy(syncVersion = it.syncVersion + 1, exists = false)
+                    }
+                )
+                directoryDao.upsert(
+                    ManagedDirectoryEntity(
+                        treeUri = RawFileScanner.ROOT_URI,
+                        displayName = "共享存储（完整管理）",
+                        grantedAtMillis = managedRoot?.grantedAtMillis ?: scanStartedAt,
+                        lastScannedAtMillis = scanStartedAt,
+                    )
+                )
+                insertActivities(activities)
             }
             scannedFiles.size
         } }
@@ -435,17 +460,6 @@ class LocalFileRepository(
                     lastSuccessfulScanAtMillis = managedRoot?.lastScannedAtMillis,
                     scanStartedAtMillis = scanStartedAt,
                 )
-                fileDao.replaceRootSnapshot(ShizukuQqContract.ROOT_URI, scannedFiles)
-                enqueueScanFileChanges(existing, scannedFiles)
-
-                directoryDao.upsert(
-                    ManagedDirectoryEntity(
-                        treeUri = ShizukuQqContract.ROOT_URI,
-                        displayName = ShizukuQqContract.ROOT_DISPLAY_NAME,
-                        grantedAtMillis = managedRoot?.grantedAtMillis ?: scanStartedAt,
-                        lastScannedAtMillis = scanStartedAt,
-                    )
-                )
                 val newFiles = scannedFiles.filter { scanned ->
                     !scanned.isProcessed && existing[scanned.uri]?.discoveredAtMillis != scanned.discoveredAtMillis
                 }
@@ -454,8 +468,8 @@ class LocalFileRepository(
                         previous.sizeBytes != scanned.sizeBytes || previous.modifiedAtMillis != scanned.modifiedAtMillis
                     } == true
                 }
-                if (!baseline) {
-                    val activities = newFiles.take(500).map {
+                val activities = if (!baseline) {
+                    newFiles.take(500).map {
                             fileActivity(
                                 action = "新增",
                                 file = it,
@@ -465,7 +479,21 @@ class LocalFileRepository(
                         } + modifiedFiles.take(500).map {
                             fileActivity("修改", it, "QQ 接收 · ${formatBytes(it.sizeBytes)}")
                         }
-                    if (activities.isNotEmpty()) insertActivities(activities)
+                } else {
+                    emptyList()
+                }
+                database.withTransaction {
+                    fileDao.replaceRootSnapshot(ShizukuQqContract.ROOT_URI, scannedFiles)
+                    enqueueScanFileChanges(existing, scannedFiles)
+                    directoryDao.upsert(
+                        ManagedDirectoryEntity(
+                            treeUri = ShizukuQqContract.ROOT_URI,
+                            displayName = ShizukuQqContract.ROOT_DISPLAY_NAME,
+                            grantedAtMillis = managedRoot?.grantedAtMillis ?: scanStartedAt,
+                            lastScannedAtMillis = scanStartedAt,
+                        )
+                    )
+                    insertActivities(activities)
                 }
                 scannedFiles.size
             } }
@@ -476,9 +504,11 @@ class LocalFileRepository(
 
     override suspend fun toggleFavorite(fileId: Long) {
         val file = fileDao.findById(fileId) ?: return
-        fileDao.toggleFavorite(fileId)
-        insertActivity(fileActivity(if (file.isFavorite) "取消收藏" else "收藏", file, "手动操作"))
-        cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+        database.withTransaction {
+            fileDao.toggleFavorite(fileId)
+            insertActivity(fileActivity(if (file.isFavorite) "取消收藏" else "收藏", file, "手动操作"))
+            cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+        }
     }
 
     override suspend fun setFavorite(fileId: Long, favorite: Boolean) {
@@ -486,22 +516,26 @@ class LocalFileRepository(
         if (file.isFavorite == favorite) {
             return
         }
-        fileDao.setFavorite(fileId, favorite)
-        insertActivity(
-            fileActivity(
-                action = if (favorite) "收藏" else "取消收藏",
-                file = file,
-                detail = "Agent 操作",
+        database.withTransaction {
+            fileDao.setFavorite(fileId, favorite)
+            insertActivity(
+                fileActivity(
+                    action = if (favorite) "收藏" else "取消收藏",
+                    file = file,
+                    detail = "Agent 操作",
+                )
             )
-        )
-        cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+            cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+        }
     }
 
     override suspend fun markProcessed(fileId: Long) {
         val file = fileDao.findById(fileId) ?: return
-        fileDao.markProcessed(fileId)
-        insertActivity(fileActivity("标记已处理", file, "下载收件箱"))
-        cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+        database.withTransaction {
+            fileDao.markProcessed(fileId)
+            insertActivity(fileActivity("标记已处理", file, "下载收件箱"))
+            cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+        }
     }
 
     override suspend fun recordFileOpened(fileId: Long) {
@@ -510,8 +544,10 @@ class LocalFileRepository(
     }
 
     override suspend fun updateNote(fileId: Long, note: String) {
-        fileDao.updateNote(fileId, note.trim())
-        cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+        database.withTransaction {
+            fileDao.updateNote(fileId, note.trim())
+            cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+        }
     }
 
     override suspend fun rename(fileId: Long, newName: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -535,17 +571,19 @@ class LocalFileRepository(
                 DocumentsContract.renameDocument(context.contentResolver, sourceUri, newName)
                     ?: error("系统文件提供方不支持重命名")
             }
-            fileDao.updateAfterRename(fileId, renamedUri.toString(), newName, System.currentTimeMillis())
-            insertActivity(
-                fileActivity(
-                    action = "重命名",
-                    file = file,
-                    detail = "原名称：${file.displayName}",
-                    displayName = newName,
-                    uri = renamedUri.toString(),
+            database.withTransaction {
+                fileDao.updateAfterRename(fileId, renamedUri.toString(), newName, System.currentTimeMillis())
+                insertActivity(
+                    fileActivity(
+                        action = "重命名",
+                        file = file,
+                        detail = "原名称：${file.displayName}",
+                        displayName = newName,
+                        uri = renamedUri.toString(),
+                    )
                 )
-            )
-            cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+                cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+            }
         }
     }
 
@@ -576,27 +614,29 @@ class LocalFileRepository(
             }
             val now = System.currentTimeMillis()
             val retentionPeriod = preferencesStore.state.value.trashRetentionPeriod
-            trashDao.insert(
-                TrashEntity(
-                    originalUri = file.uri,
-                    originalParentUri = parentUri,
-                    rootTreeUri = file.rootTreeUri,
-                    originalName = file.displayName,
-                    mimeType = file.mimeType,
-                    sizeBytes = file.sizeBytes,
-                    internalPath = backup.absolutePath,
-                    trashedAtMillis = now,
-                    expiresAtMillis = retentionPeriod.expiresAt(now),
+            database.withTransaction {
+                trashDao.insert(
+                    TrashEntity(
+                        originalUri = file.uri,
+                        originalParentUri = parentUri,
+                        rootTreeUri = file.rootTreeUri,
+                        originalName = file.displayName,
+                        mimeType = file.mimeType,
+                        sizeBytes = file.sizeBytes,
+                        internalPath = backup.absolutePath,
+                        trashedAtMillis = now,
+                        expiresAtMillis = retentionPeriod.expiresAt(now),
+                    )
                 )
-            )
-            fileDao.markMissing(fileId)
-            val retentionDetail = if (retentionPeriod.isPermanent) {
-                "永久保留"
-            } else {
-                "保留 ${retentionPeriod.label}"
+                fileDao.markMissing(fileId)
+                val retentionDetail = if (retentionPeriod.isPermanent) {
+                    "永久保留"
+                } else {
+                    "保留 ${retentionPeriod.label}"
+                }
+                insertActivity(fileActivity("移入回收站", file, retentionDetail, now))
+                cloudSyncOutboxWriter.enqueueFileDelete(fileId)
             }
-            insertActivity(fileActivity("移入回收站", file, retentionDetail, now))
-            cloudSyncOutboxWriter.enqueueFileDelete(fileId)
         }
     }
 
@@ -649,9 +689,11 @@ class LocalFileRepository(
                 DocumentsContract.moveDocument(context.contentResolver, sourceUri, Uri.parse(sourceParent), targetDocument)
                     ?: error("系统文件提供方不支持移动到该目录")
             }
-            fileDao.updateAfterMove(fileId, movedUri.toString(), targetDocument.toString(), targetTreeUri, System.currentTimeMillis())
-            insertActivity(fileActivity("移动", file, "移动到所选目录", uri = movedUri.toString()))
-            cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+            database.withTransaction {
+                fileDao.updateAfterMove(fileId, movedUri.toString(), targetDocument.toString(), targetTreeUri, System.currentTimeMillis())
+                insertActivity(fileActivity("移动", file, "移动到所选目录", uri = movedUri.toString()))
+                cloudSyncOutboxWriter.enqueueFileUpsert(fileId)
+            }
         }
     }
 
@@ -691,43 +733,35 @@ class LocalFileRepository(
                 }
                 restoredUri
             }
-            fileDao.reactivateAfterRestore(item.originalUri, restoredUri.toString())
-            runCatching {
-                when (item.rootTreeUri) {
-                    RawFileScanner.ROOT_URI -> scanAllStorage().getOrThrow()
-                    ShizukuQqContract.ROOT_URI -> refreshQqStorage().getOrThrow()
-                    else -> scanDirectory(item.rootTreeUri).getOrThrow()
+            try {
+                database.withTransaction {
+                    check(fileDao.reactivateAfterRestore(item.originalUri, restoredUri.toString()) == 1) {
+                        "无法恢复本地文件索引"
+                    }
+                    val restoredFile = requireNotNull(fileDao.findByUri(restoredUri.toString())) {
+                        "恢复后的文件索引不存在"
+                    }
+                    trashDao.deleteById(trashId)
+                    cloudSyncOutboxWriter.enqueueFileUpserts(listOf(restoredFile))
+                    insertActivity(
+                        fileActivity(
+                            action = "恢复",
+                            file = restoredFile,
+                            detail = "恢复到原目录",
+                            displayName = item.originalName,
+                            uri = restoredUri.toString(),
+                        )
+                    )
                 }
-            }.onFailure { error ->
-                fileDao.rollbackRestoreIndex(restoredUri.toString(), item.originalUri)
+            } catch (error: Throwable) {
+                // 数据库事务失败时撤销刚恢复的真实文件，安全副本仍保留在回收站目录。
                 if (!deleteUri(restoredUri)) {
-                    throw IllegalStateException("文件已恢复，但索引刷新失败，请重新扫描", error)
+                    throw IllegalStateException("文件已恢复，但索引写入失败，请重新扫描", error)
                 }
                 throw error
             }
-            check(backup.delete() || !backup.exists()) { "文件已恢复，但回收站副本清理失败" }
-            trashDao.deleteById(trashId)
-            val restoredFile = fileDao.findByUri(restoredUri.toString())
-            restoredFile?.let { restored ->
-                cloudSyncOutboxWriter.enqueueFileUpserts(listOf(restored))
-            }
-            insertActivity(
-                restoredFile?.let { file ->
-                    fileActivity(
-                        action = "恢复",
-                        file = file,
-                        detail = "恢复到原目录",
-                        displayName = item.originalName,
-                        uri = restoredUri.toString(),
-                    )
-                } ?: FileActivityEntity(
-                    action = "恢复",
-                    fileName = item.originalName,
-                    detail = "恢复到原目录",
-                    occurredAtMillis = System.currentTimeMillis(),
-                    fileUri = restoredUri.toString(),
-                )
-            )
+            // 真实文件和 Room/Outbox 已经提交；残留副本删除失败不应把恢复结果误报为失败。
+            runCatching { backup.delete() }
             Unit
         }
     }
@@ -916,14 +950,18 @@ class LocalFileRepository(
     )
 
     private suspend fun insertActivity(activity: FileActivityEntity) {
-        activityDao.insert(activity)
-        cloudSyncOutboxWriter.enqueueActivities(listOf(activity))
+        database.withTransaction {
+            activityDao.insert(activity)
+            cloudSyncOutboxWriter.enqueueActivities(listOf(activity))
+        }
     }
 
     private suspend fun insertActivities(activities: List<FileActivityEntity>) {
         if (activities.isEmpty()) return
-        activityDao.insertAll(activities)
-        cloudSyncOutboxWriter.enqueueActivities(activities)
+        database.withTransaction {
+            activityDao.insertAll(activities)
+            cloudSyncOutboxWriter.enqueueActivities(activities)
+        }
     }
 
     private fun prepareScannedFiles(

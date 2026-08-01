@@ -56,4 +56,22 @@ interface SyncOutboxDao {
 
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerKey = :ownerKey AND status = 'PENDING'")
     fun observePendingCount(ownerKey: String): Flow<Int>
+
+    @Query(
+        "SELECT * FROM sync_outbox WHERE ownerKey = :ownerKey " +
+            "AND entityType = 'CATEGORY_FILE' AND status = 'PENDING' " +
+            "ORDER BY clientSequence"
+    )
+    suspend fun pendingCategoryFileChanges(ownerKey: String): List<SyncOutboxEntity>
+
+    @Query(
+        "UPDATE sync_outbox SET entityUid = :entityUid, nextAttemptAtMillis = 0, " +
+            "lastError = NULL WHERE ownerKey = :ownerKey AND clientChangeId = :changeId " +
+            "AND entityType = 'CATEGORY_FILE' AND status = 'PENDING'"
+    )
+    suspend fun repairCategoryFileEntityUid(
+        ownerKey: String,
+        changeId: String,
+        entityUid: String,
+    )
 }

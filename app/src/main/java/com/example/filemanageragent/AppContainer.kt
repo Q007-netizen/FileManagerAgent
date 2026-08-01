@@ -20,6 +20,7 @@ import com.example.filemanageragent.data.repository.BackendConversationRepositor
 import com.example.filemanageragent.data.repository.ConversationRepository
 import com.example.filemanageragent.data.repository.CloudIndexSyncRepository
 import com.example.filemanageragent.data.repository.CloudSyncOutboxWriter
+import com.example.filemanageragent.data.repository.CustomCategoryRepository
 import com.example.filemanageragent.data.repository.LocalAgentMessageFileRepository
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.remote.NetworkModule
@@ -31,7 +32,6 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     val shizukuAccessManager = ShizukuAccessManager(appContext)
-    val preferencesStore = AppPreferencesStore(appContext)
 
     private val database = Room.databaseBuilder(
         appContext,
@@ -42,6 +42,7 @@ class AppContainer(context: Context) {
         FileManagerDatabase.MIGRATION_2_3,
         FileManagerDatabase.MIGRATION_3_4,
         FileManagerDatabase.MIGRATION_4_5,
+        FileManagerDatabase.MIGRATION_5_6,
     ).build()
 
     val apiKeyStore = SecureApiKeyStore(appContext)
@@ -49,15 +50,25 @@ class AppContainer(context: Context) {
     private val network = NetworkModule.create(sessionStore)
     val cloudSyncOutboxWriter = CloudSyncOutboxWriter(
         context = appContext,
+        database = database,
         fileDao = database.fileDao(),
         syncStateDao = database.syncStateDao(),
         outboxDao = database.syncOutboxDao(),
         sessionStore = sessionStore,
         gson = network.gson,
     )
+    private val customCategoryRepository = CustomCategoryRepository(
+        context = appContext,
+        database = database,
+        categoryDao = database.customCategoryDao(),
+        fileDao = database.fileDao(),
+        outboxWriter = cloudSyncOutboxWriter,
+    )
+    val preferencesStore = AppPreferencesStore(appContext, customCategoryRepository)
 
     val fileRepository: FileRepository = LocalFileRepository(
         context = appContext,
+        database = database,
         fileDao = database.fileDao(),
         activityDao = database.activityDao(),
         directoryDao = database.managedDirectoryDao(),
@@ -76,6 +87,7 @@ class AppContainer(context: Context) {
     val cloudIndexSyncRepository = CloudIndexSyncRepository(
         api = network.api,
         fileDao = database.fileDao(),
+        activityDao = database.activityDao(),
         syncStateDao = database.syncStateDao(),
         outboxDao = database.syncOutboxDao(),
         sessionStore = sessionStore,

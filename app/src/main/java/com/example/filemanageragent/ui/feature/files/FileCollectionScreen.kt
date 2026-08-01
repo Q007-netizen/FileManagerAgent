@@ -35,7 +35,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.preferences.CustomFileCategory
-import com.example.filemanageragent.data.repository.CloudSyncOutboxWriter
 import com.example.filemanageragent.data.repository.FileRepository
 import com.example.filemanageragent.data.repository.LocalFileRepository
 import com.example.filemanageragent.domain.model.IndexedFile
@@ -50,7 +49,6 @@ fun FileCollectionScreen(
     mode: FileCollectionMode,
     repository: FileRepository,
     preferencesStore: AppPreferencesStore,
-    cloudSyncOutboxWriter: CloudSyncOutboxWriter? = null,
     onBack: () -> Unit,
     onOpenDetails: (Long) -> Unit,
     onPreviewFile: (Long) -> Unit,
@@ -65,7 +63,6 @@ fun FileCollectionScreen(
             repository,
             preferencesStore,
             mode,
-            cloudSyncOutboxWriter,
         ),
     ),
 ) {

@@ -12,6 +12,9 @@ class LocalFileIntentDetectorTest {
         assertFalse(LocalFileIntentDetector.shouldProvideCandidates("你能做什么"))
         assertFalse(LocalFileIntentDetector.shouldProvideCandidates("什么是 PDF"))
         assertFalse(LocalFileIntentDetector.shouldProvideCandidates("总结这个附件"))
+        assertFalse(LocalFileIntentDetector.shouldProvideCandidates("给我生成一个 Java 的入门代码"))
+        assertFalse(LocalFileIntentDetector.shouldProvideCandidates("帮我写一段 Python 示例代码"))
+        assertFalse(LocalFileIntentDetector.shouldProvideCandidates("提供一个 Word 简历模板"))
     }
 
     @Test
@@ -21,6 +24,7 @@ class LocalFileIntentDetectorTest {
         assertTrue(LocalFileIntentDetector.shouldProvideCandidates("收藏这些文件"))
         assertTrue(LocalFileIntentDetector.shouldProvideCandidates("最近下载的 PDF"))
         assertTrue(LocalFileIntentDetector.shouldProvideCandidates("项目压缩包"))
+        assertTrue(LocalFileIntentDetector.shouldProvideCandidates("查找手机里的 Java 代码文件"))
     }
 
     @Test

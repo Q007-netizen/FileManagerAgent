@@ -1,5 +1,6 @@
 package com.example.filemanageragent.data.remote
 
+import com.example.filemanageragent.domain.model.AgentTone
 import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 
@@ -220,7 +221,7 @@ data class MessageDto(
     val attachments: List<AttachmentDto> = emptyList(),
     val plan: AgentPlanDto? = null,
     @SerializedName(value = "relatedFiles", alternate = ["fileRefs"])
-    val relatedFiles: List<AgentFileRefDto> = emptyList(),
+    val relatedFiles: List<AgentFileRefDto>? = null,
     val createdAt: String,
 )
 
@@ -268,6 +269,8 @@ data class SendMessageRequest(
     val responseMode: AgentResponseMode = AgentResponseMode.ANSWER_AND_PLAN,
     val queryPlanId: String? = null,
     val activityQueryPlanId: String? = null,
+    val assistantTone: AgentTone = AgentTone.HUMOROUS,
+    val customToneInstruction: String? = null,
 )
 
 enum class AgentAction {
@@ -288,7 +291,7 @@ data class AgentPlanDto(
     val summary: String,
     val reason: String? = null,
     val affectedFileIds: List<Long> = emptyList(),
-    val affectedFiles: List<AgentFileRefDto> = emptyList(),
+    val affectedFiles: List<AgentFileRefDto>? = null,
     val parameters: Map<String, JsonElement> = emptyMap(),
     val requiresConfirmation: Boolean,
     val expiresAt: String,
@@ -312,6 +315,18 @@ enum class PlanDecision { CONFIRMED, REJECTED }
 data class PlanDecisionRequest(
     val decision: PlanDecision,
     val decidedAt: String,
+)
+
+data class PlanExecutionStartRequest(
+    val clientExecutionId: String,
+)
+
+data class PlanExecutionStartDto(
+    val planId: String,
+    val status: String,
+    val executionGranted: Boolean,
+    val startedNow: Boolean,
+    val startedAt: String?,
 )
 
 enum class PlanExecutionStatus { SUCCEEDED, PARTIAL_SUCCESS, FAILED }
