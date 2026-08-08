@@ -222,23 +222,8 @@ data class MessageDto(
     val plan: AgentPlanDto? = null,
     @SerializedName(value = "relatedFiles", alternate = ["fileRefs"])
     val relatedFiles: List<AgentFileRefDto>? = null,
+    val files: List<AgentFileDto> = emptyList(),
     val createdAt: String,
-)
-
-data class CandidateFileDto(
-    val localId: Long,
-    /** 新后端优先使用稳定身份；旧后端仍可忽略这两个可选字段。 */
-    val fileUid: String? = null,
-    val deviceId: String? = null,
-    val clientVersion: Long? = null,
-    val displayName: String,
-    val mimeType: String?,
-    val sizeBytes: Long,
-    val modifiedAtMillis: Long,
-    val category: String?,
-    val favorite: Boolean,
-    val note: String,
-    val parentDisplayName: String?,
 )
 
 data class AgentFileRefDto(
@@ -258,21 +243,6 @@ data class ActivityCandidateDto(
     val source: String,
 )
 
-enum class AgentResponseMode { ANSWER_ONLY, PLAN_ONLY, ANSWER_AND_PLAN }
-
-data class SendMessageRequest(
-    val clientMessageId: String,
-    val content: String,
-    val attachmentIds: List<String> = emptyList(),
-    val candidateFiles: List<CandidateFileDto> = emptyList(),
-    val activityCandidates: List<ActivityCandidateDto> = emptyList(),
-    val responseMode: AgentResponseMode = AgentResponseMode.ANSWER_AND_PLAN,
-    val queryPlanId: String? = null,
-    val activityQueryPlanId: String? = null,
-    val assistantTone: AgentTone = AgentTone.HUMOROUS,
-    val customToneInstruction: String? = null,
-)
-
 enum class AgentAction {
     SEARCH,
     RENAME,
@@ -281,6 +251,7 @@ enum class AgentAction {
     TOGGLE_FAVORITE,
     ADD_TO_VIRTUAL_CATEGORY,
     REMOVE_FROM_VIRTUAL_CATEGORY,
+    CREATE_VIRTUAL_CATEGORY,
     CLEANUP_SUGGESTION,
     ANSWER_ONLY,
 }
@@ -295,19 +266,6 @@ data class AgentPlanDto(
     val parameters: Map<String, JsonElement> = emptyMap(),
     val requiresConfirmation: Boolean,
     val expiresAt: String,
-)
-
-data class UsageDto(
-    val promptTokens: Int,
-    val completionTokens: Int,
-    val totalTokens: Int,
-)
-
-data class AgentResponseDto(
-    val userMessageId: String,
-    val assistantMessage: MessageDto,
-    val plan: AgentPlanDto? = null,
-    val usage: UsageDto,
 )
 
 enum class PlanDecision { CONFIRMED, REJECTED }
@@ -344,13 +302,72 @@ data class PlanResultRequest(
     val status: PlanExecutionStatus,
     val items: List<PlanResultItemDto>,
     val completedAt: String,
+    val errorCode: String? = null,
+    val message: String? = null,
 )
 
-sealed interface AgentStreamEvent {
-    data class MessageCreated(val message: MessageDto) : AgentStreamEvent
-    data class ContentDelta(val content: String) : AgentStreamEvent
-    data class PlanCreated(val plan: AgentPlanDto) : AgentStreamEvent
-    data class Usage(val usage: UsageDto) : AgentStreamEvent
-    data object Done : AgentStreamEvent
-    data class Error(val message: String, val code: String? = null) : AgentStreamEvent
+enum class AgentRoute {
+    ROUTE,
+    CHAT,
+    FIND,
+    ACTIVITY,
+    DELETE_FILE,
+    RENAME,
+    MOVE,
+    FAVORITE,
+    CATEGORY,
 }
+
+enum class AgentChatResponseType {
+    ANSWER,
+    FILE_LIST,
+    CONFIRMATION_REQUIRED,
+    LOCAL_ACTIVITY_QUERY_PLAN,
+}
+
+data class AgentFileDto(
+    val fileUid: String,
+    val deviceId: String,
+    val localFileId: Long? = null,
+    val displayName: String,
+    val extension: String? = null,
+    val category: String? = null,
+    val sizeBytes: Long? = null,
+    val modifiedAtMillis: Long? = null,
+    val parentDisplayName: String? = null,
+)
+
+data class VirtualCategorySummaryDto(
+    val categoryId: String,
+    @SerializedName("categoryName")
+    val name: String,
+    val fileCount: Int,
+)
+
+data class AgentChatRequest(
+    val clientMessageId: String,
+    val question: String,
+    val deviceId: String,
+    val selectedFileUids: List<String> = emptyList(),
+    val attachmentIds: List<String> = emptyList(),
+    val clientRequestId: String = clientMessageId,
+    val locale: String = "zh-CN",
+    val timezone: String = "Asia/Shanghai",
+    val clientNow: String,
+    val activityQueryPlanId: String? = null,
+    val activityCandidates: List<ActivityCandidateDto> = emptyList(),
+    val virtualCategories: List<VirtualCategorySummaryDto> = emptyList(),
+    val assistantTone: AgentTone? = null,
+    val customToneInstruction: String? = null,
+)
+
+data class AgentChatResponseDto(
+    val responseType: AgentChatResponseType,
+    val route: AgentRoute,
+    val answer: String? = null,
+    val activityQueryPlan: ActivityQueryPlanDto? = null,
+    val plan: AgentPlanDto? = null,
+    val files: List<AgentFileDto> = emptyList(),
+    val userMessageId: String? = null,
+    val assistantMessage: MessageDto? = null,
+)

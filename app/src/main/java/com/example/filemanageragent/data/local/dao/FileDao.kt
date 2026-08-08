@@ -2,10 +2,8 @@ package com.example.filemanageragent.data.local.dao
 
 import androidx.room.Dao
 import androidx.room.Query
-import androidx.room.RawQuery
 import androidx.room.Transaction
 import androidx.room.Upsert
-import androidx.sqlite.db.SupportSQLiteQuery
 import com.example.filemanageragent.data.local.entity.FileEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -79,9 +77,6 @@ interface FileDao {
 
     @Query("SELECT * FROM files WHERE `exists` = 1 AND (displayName LIKE '%' || :query || '%' OR note LIKE '%' || :query || '%' OR category LIKE '%' || :query || '%') ORDER BY modifiedAtMillis DESC LIMIT :limit")
     suspend fun search(query: String, limit: Int = 100): List<FileEntity>
-
-    @RawQuery
-    suspend fun queryFiles(query: SupportSQLiteQuery): List<FileEntity>
 
     @Query("SELECT * FROM files WHERE id = :id LIMIT 1")
     suspend fun findById(id: Long): FileEntity?

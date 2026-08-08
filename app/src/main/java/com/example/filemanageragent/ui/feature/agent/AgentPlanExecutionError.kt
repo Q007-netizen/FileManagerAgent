@@ -166,6 +166,7 @@ private fun AgentAction.defaultFailureMessage(): String = when (this) {
     AgentAction.TOGGLE_FAVORITE -> "收藏状态更新失败，请稍后重试"
     AgentAction.ADD_TO_VIRTUAL_CATEGORY,
     AgentAction.REMOVE_FROM_VIRTUAL_CATEGORY -> "虚拟分类更新失败，请稍后重试"
+    AgentAction.CREATE_VIRTUAL_CATEGORY -> "虚拟分类创建失败，请检查名称后重试"
     AgentAction.SEARCH,
     AgentAction.CLEANUP_SUGGESTION,
     AgentAction.ANSWER_ONLY -> "操作执行失败，请稍后重试"

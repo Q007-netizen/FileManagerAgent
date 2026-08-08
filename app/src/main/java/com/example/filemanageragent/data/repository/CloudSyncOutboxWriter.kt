@@ -302,11 +302,9 @@ class CloudSyncOutboxWriter(
     }
 
     private suspend fun currentOwner(): CloudOwner? {
-        val session = sessionStore.read()
-            ?.takeIf { it.principalType == PrincipalType.ACCOUNT }
-            ?: return null
+        val session = sessionStore.read() ?: return null
         val principalId = session.principalId ?: return null
-        val ownerKey = "ACCOUNT:$principalId"
+        val ownerKey = "${session.principalType.name}:$principalId"
         val state = syncStateDao.find(ownerKey) ?: return null
         return CloudOwner(ownerKey, state)
     }

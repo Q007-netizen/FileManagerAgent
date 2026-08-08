@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
@@ -25,10 +26,12 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,15 +58,37 @@ fun FileListItem(
     onToggleFavorite: () -> Unit,
     onDetails: () -> Unit,
     modifier: Modifier = Modifier,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    isSingleSelection: Boolean = false,
+    selectionEnabled: Boolean = true,
+    onSelectionToggle: () -> Unit = {},
+    onAddToChat: (() -> Unit)? = null,
 ) {
     val cardShape = RoundedCornerShape(18.dp)
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape)
-            .clickable(onClick = onOpen),
+            .border(
+                width = if (isSelectionMode && isSelected) 2.dp else 1.dp,
+                color = if (isSelectionMode && isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                shape = cardShape,
+            )
+            .clickable(enabled = !isSelectionMode || selectionEnabled) {
+                if (isSelectionMode) onSelectionToggle() else onOpen()
+            },
         shape = cardShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelectionMode && isSelected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Row(
@@ -91,27 +116,50 @@ fun FileListItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .8f),
                 )
             }
-            IconButton(onClick = onDetails) {
-                Icon(Icons.Outlined.Info, contentDescription = "查看 ${file.displayName} 详情", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (isSelectionMode) {
+                if (isSingleSelection) {
+                    RadioButton(
+                        selected = isSelected,
+                        onClick = onSelectionToggle,
+                        enabled = selectionEnabled,
+                    )
+                } else {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onSelectionToggle() },
+                        enabled = selectionEnabled,
+                    )
+                }
+            } else {
+                if (onAddToChat != null) {
+                    IconButton(onClick = onAddToChat) {
+                        Icon(Icons.Outlined.Add, contentDescription = "添加 ${file.displayName} 到聊天")
+                    }
+                }
+                IconButton(onClick = onDetails) {
+                    Icon(Icons.Outlined.Info, contentDescription = "查看 ${file.displayName} 详情", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-            TextButton(onClick = onOpen, modifier = Modifier.weight(1f)) {
-                Text(previewActionLabel(file), maxLines = 1)
-            }
-            TextButton(onClick = onShare, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text("分享", modifier = Modifier.padding(start = 5.dp), maxLines = 1)
-            }
-            TextButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
-                Icon(
-                    imageVector = if (file.isFavorite) Icons.Rounded.Star else Icons.Outlined.StarBorder,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp),
-                    tint = if (file.isFavorite) FileManagerColors.Amber else MaterialTheme.colorScheme.primary,
-                )
-                Text(if (file.isFavorite) "已收藏" else "收藏", modifier = Modifier.padding(start = 5.dp), maxLines = 1)
+        if (!isSelectionMode) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                TextButton(onClick = onOpen, modifier = Modifier.weight(1f)) {
+                    Text(previewActionLabel(file), maxLines = 1)
+                }
+                TextButton(onClick = onShare, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("分享", modifier = Modifier.padding(start = 5.dp), maxLines = 1)
+                }
+                TextButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = if (file.isFavorite) Icons.Rounded.Star else Icons.Outlined.StarBorder,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                        tint = if (file.isFavorite) FileManagerColors.Amber else MaterialTheme.colorScheme.primary,
+                    )
+                    Text(if (file.isFavorite) "已收藏" else "收藏", modifier = Modifier.padding(start = 5.dp), maxLines = 1)
+                }
             }
         }
     }

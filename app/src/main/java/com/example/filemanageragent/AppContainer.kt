@@ -13,6 +13,7 @@ import com.example.filemanageragent.data.repository.AuthRepository
 import com.example.filemanageragent.data.repository.BackendAuthRepository
 import com.example.filemanageragent.data.repository.AgentRepository
 import com.example.filemanageragent.data.repository.AgentMessageFileRepository
+import com.example.filemanageragent.data.repository.AgentPlanExecutionRepository
 import com.example.filemanageragent.data.repository.AttachmentRepository
 import com.example.filemanageragent.data.repository.BackendAgentRepository
 import com.example.filemanageragent.data.repository.BackendAttachmentRepository
@@ -43,6 +44,7 @@ class AppContainer(context: Context) {
         FileManagerDatabase.MIGRATION_3_4,
         FileManagerDatabase.MIGRATION_4_5,
         FileManagerDatabase.MIGRATION_5_6,
+        FileManagerDatabase.MIGRATION_6_7,
     ).build()
 
     val apiKeyStore = SecureApiKeyStore(appContext)
@@ -86,6 +88,7 @@ class AppContainer(context: Context) {
     val conversationRepository: ConversationRepository = BackendConversationRepository(network.api)
     val cloudIndexSyncRepository = CloudIndexSyncRepository(
         api = network.api,
+        database = database,
         fileDao = database.fileDao(),
         activityDao = database.activityDao(),
         syncStateDao = database.syncStateDao(),
@@ -100,8 +103,12 @@ class AppContainer(context: Context) {
     val attachmentRepository: AttachmentRepository = BackendAttachmentRepository(appContext, network.api)
     val agentRepository: AgentRepository = BackendAgentRepository(
         api = network.api,
-        client = network.client,
+    )
+    val agentPlanExecutionRepository = AgentPlanExecutionRepository(
+        context = appContext,
+        database = database,
+        dao = database.agentPlanExecutionDao(),
+        agentRepository = agentRepository,
         gson = network.gson,
-        baseUrl = network.baseUrl,
     )
 }

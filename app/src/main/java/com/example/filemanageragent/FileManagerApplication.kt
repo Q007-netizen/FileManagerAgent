@@ -6,6 +6,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.example.filemanageragent.worker.DirectoryScanScheduler
 import com.example.filemanageragent.worker.CloudIndexSyncScheduler
+import com.example.filemanageragent.worker.AgentPlanResultRetryScheduler
 import com.example.filemanageragent.data.scanner.MediaStoreChangeObserver
 import com.example.filemanageragent.data.remote.PrincipalType
 import kotlinx.coroutines.CoroutineScope
@@ -30,11 +31,17 @@ class FileManagerApplication : Application() {
         super.onCreate()
         DirectoryScanScheduler.schedule(this)
         CloudIndexSyncScheduler.schedulePeriodic(this)
+        AgentPlanResultRetryScheduler.enqueue(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycleObserver)
         // 登录固定账号后立即安排一次轻量后台同步，不阻塞任何 Compose 页面。
         applicationScope.launch {
+            container.agentPlanExecutionRepository.markProcessInterrupted()
+        }
+        applicationScope.launch {
             container.sessionStore.sessionFlow.collectLatest { session ->
-                if (session?.principalType == PrincipalType.ACCOUNT && session.principalId != null) {
+                if (session?.principalType in setOf(PrincipalType.ACCOUNT, PrincipalType.GUEST) &&
+                    session?.principalId != null
+                ) {
                     CloudIndexSyncScheduler.enqueueNow(this@FileManagerApplication)
                 }
             }

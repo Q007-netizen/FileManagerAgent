@@ -26,6 +26,20 @@ import com.example.filemanageragent.ui.theme.FileManagerColors
 const val ALL_FILE_CATEGORY = "全部"
 const val DOCUMENT_FILE_CATEGORY = "文档"
 
+/** The categories presented to users on the home screen and in the agent attachment picker. */
+val attachmentCategoryOrder = listOf(
+    ALL_FILE_CATEGORY,
+    DOCUMENT_FILE_CATEGORY,
+    "图片",
+    "视频",
+    "Word 文档",
+    "PDF",
+    "Excel 表格",
+    "压缩包",
+    "安装包",
+    "音频",
+)
+
 private val documentCategories = setOf("PDF", "Word 文档", "Excel 表格", "PPT 演示", "文本文档", "文档")
 private val categoryOrder = listOf(
     "PDF",
@@ -65,6 +79,9 @@ fun availableFileCategories(files: List<IndexedFile>): List<Pair<String, Int>> {
         }
     }
 }
+
+fun attachmentFileCategories(files: List<IndexedFile>): List<Pair<String, Int>> =
+    attachmentCategoryOrder.map { category -> category to filesForCategory(files, category).size }
 
 fun filesForCategory(files: List<IndexedFile>, selectedCategory: String): List<IndexedFile> =
     when (selectedCategory) {

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import com.example.filemanageragent.data.local.entity.SyncOutboxEntity
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,35 @@ interface SyncOutboxDao {
 
     @Query("DELETE FROM sync_outbox WHERE ownerKey = :ownerKey AND status = 'APPLIED'")
     suspend fun deleteApplied(ownerKey: String)
+
+    @Query(
+        "SELECT clientChangeId FROM sync_outbox WHERE ownerKey = :ownerKey " +
+            "AND status = 'PENDING' ORDER BY clientSequence"
+    )
+    suspend fun pendingChangeIds(ownerKey: String): List<String>
+
+    @Query("DELETE FROM sync_outbox WHERE ownerKey = :ownerKey AND status != 'PENDING'")
+    suspend fun deleteNonPending(ownerKey: String)
+
+    @Query(
+        "UPDATE sync_outbox SET clientSequence = :clientSequence, retryCount = 0, " +
+            "nextAttemptAtMillis = 0, lastError = NULL WHERE clientChangeId = :changeId"
+    )
+    suspend fun resetPendingSequence(changeId: String, clientSequence: Long)
+
+    /**
+     * A new baseline generation starts its incremental sequence at one.
+     * Pending changes still describe valid local state, so keep and renumber them;
+     * terminal/applied rows belong to the previous generation and can be discarded.
+     */
+    @Transaction
+    suspend fun prepareForNewGeneration(ownerKey: String) {
+        val pendingIds = pendingChangeIds(ownerKey)
+        deleteNonPending(ownerKey)
+        pendingIds.forEachIndexed { index, changeId ->
+            resetPendingSequence(changeId, index + 1L)
+        }
+    }
 
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE ownerKey = :ownerKey AND status = 'PENDING'")
     suspend fun pendingCount(ownerKey: String): Int

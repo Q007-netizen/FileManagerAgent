@@ -4,6 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import com.example.filemanageragent.data.local.dao.AgentMessageFileDao
+import com.example.filemanageragent.data.local.dao.AgentPlanExecutionDao
 import com.example.filemanageragent.data.local.dao.CustomCategoryDao
 import com.example.filemanageragent.data.local.dao.FileActivityDao
 import com.example.filemanageragent.data.local.dao.FileDao
@@ -11,6 +12,8 @@ import com.example.filemanageragent.data.local.dao.ManagedDirectoryDao
 import com.example.filemanageragent.data.local.dao.SyncOutboxDao
 import com.example.filemanageragent.data.local.dao.SyncStateDao
 import com.example.filemanageragent.data.local.entity.AgentMessageFileEntity
+import com.example.filemanageragent.data.local.entity.AgentPlanExecutionEntity
+import com.example.filemanageragent.data.local.entity.AgentPlanExecutionItemEntity
 import com.example.filemanageragent.data.local.entity.CustomCategoryEntity
 import com.example.filemanageragent.data.local.entity.CustomCategoryFileEntity
 import com.example.filemanageragent.data.local.entity.FileActivityEntity
@@ -32,8 +35,10 @@ import com.example.filemanageragent.data.local.entity.TrashEntity
         SyncOutboxEntity::class,
         CustomCategoryEntity::class,
         CustomCategoryFileEntity::class,
+        AgentPlanExecutionEntity::class,
+        AgentPlanExecutionItemEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class FileManagerDatabase : RoomDatabase() {
@@ -45,6 +50,7 @@ abstract class FileManagerDatabase : RoomDatabase() {
     abstract fun syncStateDao(): SyncStateDao
     abstract fun syncOutboxDao(): SyncOutboxDao
     abstract fun customCategoryDao(): CustomCategoryDao
+    abstract fun agentPlanExecutionDao(): AgentPlanExecutionDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -288,6 +294,53 @@ abstract class FileManagerDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS index_custom_category_files_fileUid " +
                         "ON custom_category_files(fileUid)"
                 )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_plan_executions (
+                        planId TEXT NOT NULL,
+                        conversationId TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        planJson TEXT NOT NULL,
+                        targetTreeUri TEXT,
+                        clientExecutionId TEXT NOT NULL,
+                        stage TEXT NOT NULL,
+                        resultJson TEXT,
+                        retryCount INTEGER NOT NULL,
+                        nextAttemptAtMillis INTEGER NOT NULL,
+                        lastError TEXT,
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        PRIMARY KEY(planId)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_agent_plan_executions_stage ON agent_plan_executions(stage)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_agent_plan_executions_conversationId ON agent_plan_executions(conversationId)")
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_plan_execution_items (
+                        planId TEXT NOT NULL,
+                        itemIndex INTEGER NOT NULL,
+                        fileUid TEXT,
+                        localFileId INTEGER,
+                        state TEXT NOT NULL,
+                        success INTEGER,
+                        errorCode TEXT,
+                        message TEXT,
+                        updatedAtMillis INTEGER NOT NULL,
+                        PRIMARY KEY(planId, itemIndex),
+                        FOREIGN KEY(planId) REFERENCES agent_plan_executions(planId)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_agent_plan_execution_items_planId ON agent_plan_execution_items(planId)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS index_agent_plan_execution_items_fileUid ON agent_plan_execution_items(fileUid)")
             }
         }
     }

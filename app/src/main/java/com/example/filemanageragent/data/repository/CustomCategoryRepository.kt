@@ -140,7 +140,6 @@ class CustomCategoryRepository(
         createIfMissing: Boolean,
     ): Result<CustomFileCategory> = runCatching {
         ensureLegacyMigrated()
-        require(fileIds.isNotEmpty()) { "没有选择文件" }
         val normalizedId = categoryId?.trim()?.takeIf(String::isNotEmpty)
         val normalizedName = categoryName?.trim()?.takeIf(String::isNotEmpty)
         require(normalizedName == null || normalizedName.length <= 20) {

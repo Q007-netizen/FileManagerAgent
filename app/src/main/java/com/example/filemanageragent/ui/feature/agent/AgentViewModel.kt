@@ -5,16 +5,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.filemanageragent.data.remote.AgentAction
+import com.example.filemanageragent.data.remote.AgentChatResponseType
+import com.example.filemanageragent.data.remote.AgentChatResponseDto
+import com.example.filemanageragent.data.remote.AgentRoute
 import com.example.filemanageragent.data.remote.AgentPlanDto
-import com.example.filemanageragent.data.remote.AgentResponseDto
-import com.example.filemanageragent.data.remote.AgentResponseMode
+import com.example.filemanageragent.data.remote.VirtualCategorySummaryDto
 import com.example.filemanageragent.data.remote.ApiException
 import com.example.filemanageragent.data.remote.AttachmentDto
 import com.example.filemanageragent.data.remote.AttachmentParseStatus
 import com.example.filemanageragent.data.remote.ConversationDto
 import com.example.filemanageragent.data.remote.ConversationStatus
-import com.example.filemanageragent.data.remote.FileQueryPlanRequest
 import com.example.filemanageragent.data.remote.MessageRole
+import com.example.filemanageragent.data.remote.MessageContentType
 import com.example.filemanageragent.data.remote.MessageStatus
 import com.example.filemanageragent.data.remote.MessageDto
 import com.example.filemanageragent.data.remote.PlanDecision
@@ -22,29 +24,30 @@ import com.example.filemanageragent.data.remote.PlanExecutionStatus
 import com.example.filemanageragent.data.remote.PlanResultItemDto
 import com.example.filemanageragent.data.remote.PlanResultRequest
 import com.example.filemanageragent.data.remote.PrincipalType
-import com.example.filemanageragent.data.remote.toLocalFileQueryOrNull
 import com.example.filemanageragent.data.remote.toLocalActivityQueryOrNull
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
+import com.example.filemanageragent.data.preferences.CustomFileCategory
 import com.example.filemanageragent.data.repository.AgentRepository
 import com.example.filemanageragent.data.repository.AgentMessageFileRepository
 import com.example.filemanageragent.data.repository.AttachmentRepository
 import com.example.filemanageragent.data.repository.AuthRepository
 import com.example.filemanageragent.data.repository.ConversationRepository
+import com.example.filemanageragent.data.repository.CloudIndexSyncRepository
+import com.example.filemanageragent.data.repository.AgentPlanExecutionRepository
+import com.example.filemanageragent.data.repository.AgentPlanExecutionStage
 import com.example.filemanageragent.data.repository.FileRepository
 import com.example.filemanageragent.data.security.SecureApiKeyStore
 import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.domain.model.FileActivity
 import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 data class AgentChatEntry(
     val id: String,
@@ -64,23 +67,10 @@ private data class AgentRequestResult(
     val candidates: List<IndexedFile>,
     val requestedLocalFiles: Boolean,
     val mutatingOperationRequested: Boolean,
-    val response: AgentResponseDto,
+    val response: AgentChatResponseDto,
+    val route: AgentRoute = AgentRoute.CHAT,
+    val responseType: AgentChatResponseType = AgentChatResponseType.ANSWER,
 )
-
-private data class ActivityCandidateSelection(
-    val activities: List<FileActivity>,
-    val files: List<IndexedFile>,
-    val queryPlanId: String,
-)
-
-private data class CandidateSelection(
-    val files: List<IndexedFile>,
-    val queryPlanId: String? = null,
-) {
-    companion object {
-        val Empty = CandidateSelection(emptyList())
-    }
-}
 
 private data class ConversationHistorySnapshot(
     val messages: List<MessageDto>,
@@ -92,7 +82,17 @@ data class AgentUiState(
     val results: List<IndexedFile> = emptyList(),
     val messages: List<AgentChatEntry> = emptyList(),
     val attachments: List<AttachmentDto> = emptyList(),
+    val isAttachmentPickerVisible: Boolean = false,
+    val isLoadingAttachmentPicker: Boolean = true,
+    val attachmentPickerFiles: List<IndexedFile> = emptyList(),
+    val attachmentPickerCustomCategories: List<CustomFileCategory> = emptyList(),
     val pendingPlan: AgentPlanDto? = null,
+    val candidateRoute: AgentRoute? = null,
+    val candidateQuery: String? = null,
+    val candidateFiles: List<IndexedFile> = emptyList(),
+    val selectedCandidateUids: Set<String> = emptySet(),
+    val interruptedPlanId: String? = null,
+    val interruptedMoveTargetUri: String? = null,
     val conversationId: String? = null,
     val conversationTitle: String = "新会话",
     val isConversationReadOnly: Boolean = false,
@@ -118,203 +118,248 @@ class AgentViewModel(
     private val agentMessageFileRepository: AgentMessageFileRepository,
     private val apiKeyStore: SecureApiKeyStore,
     private val preferencesStore: AppPreferencesStore,
+    private val cloudIndexSyncRepository: CloudIndexSyncRepository,
+    private val agentPlanExecutionRepository: AgentPlanExecutionRepository,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AgentUiState())
     val uiState: StateFlow<AgentUiState> = _uiState.asStateFlow()
     private val executionIdsByPlanId = mutableMapOf<String, String>()
     private val confirmedPlanIds = mutableSetOf<String>()
 
+    init {
+        viewModelScope.launch {
+            combine(fileRepository.observeAllFiles(), preferencesStore.state) { files, preferences ->
+                files to preferences.customFileCategories
+            }.collect { (files, customCategories) ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingAttachmentPicker = false,
+                        attachmentPickerFiles = files,
+                        attachmentPickerCustomCategories = customCategories,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            agentPlanExecutionRepository.observeInterrupted().collect { interrupted ->
+                val recovery = interrupted.firstOrNull() ?: return@collect
+                executionIdsByPlanId[recovery.plan.planId] = recovery.clientExecutionId
+                confirmedPlanIds += recovery.plan.planId
+                _uiState.update { state ->
+                    if (state.pendingPlan != null) state else state.copy(
+                        pendingPlan = recovery.plan,
+                        interruptedPlanId = recovery.plan.planId,
+                        interruptedMoveTargetUri = recovery.targetTreeUri,
+                        messages = state.messages + AgentChatEntry(
+                            id = "interrupted-${recovery.plan.planId}",
+                            content = "上次文件操作被中断。请检查目标文件当前状态，确认后再继续；已完成的项目不会重复执行。",
+                            isUser = false,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     fun updateCommand(value: String) = _uiState.update { it.copy(command = value, error = null) }
+
+    fun openAttachmentPicker() = _uiState.update {
+        it.copy(isAttachmentPickerVisible = true, error = null)
+    }
+
+    fun closeAttachmentPicker() = _uiState.update {
+        it.copy(isAttachmentPickerVisible = false)
+    }
 
     fun search() = viewModelScope.launch {
         val query = uiState.value.command.trim()
         if (query.isEmpty() || uiState.value.isLoading) return@launch
+        val selectedFileUids = if (query == uiState.value.candidateQuery) {
+            uiState.value.candidateFiles
+                .filter { it.fileUid in uiState.value.selectedCandidateUids }
+                .map(IndexedFile::fileUid)
+        } else {
+            emptyList()
+        }
         if (uiState.value.isConversationReadOnly) {
-            _uiState.update {
-                it.copy(
-                    messages = it.messages + AgentChatEntry(
-                        id = "archived-conversation-${System.nanoTime()}",
-                        content = "这条历史会话已经归档，无法继续发送。请新建会话后再告诉我你的需求。",
-                        isUser = false,
-                    ),
-                )
+            _uiState.update { state ->
+                state.copy(messages = state.messages + AgentChatEntry(
+                    id = "archived-conversation-${System.nanoTime()}",
+                    content = "这条历史会话已经归档，无法继续发送。请新建会话后再告诉我你的需求。",
+                    isUser = false,
+                ))
             }
             return@launch
         }
-        val requestedActivities = LocalActivityIntentDetector.shouldQueryActivities(query)
-        val requestedLocalFiles =
-            requestedActivities || LocalFileIntentDetector.shouldProvideCandidates(query)
-        val mutatingOperationRequested = LocalFileIntentDetector.isMutatingOperation(query)
-        val previousResults = uiState.value.results
-        val sentAttachments = uiState.value.attachments
-        val attachmentIds = sentAttachments.map { it.attachmentId }
-        val pendingUserMessageId = "local-${System.nanoTime()}"
-        _uiState.update {
-            it.copy(
+
+        val attachments = uiState.value.attachments
+        val pendingUserId = "local-${System.nanoTime()}"
+        _uiState.update { state ->
+            state.copy(
                 command = "",
                 isLoading = true,
-                hasSearched = requestedLocalFiles,
                 error = null,
-                messages = it.messages + AgentChatEntry(
-                    id = pendingUserMessageId,
+                messages = state.messages + AgentChatEntry(
+                    id = pendingUserId,
                     content = query,
                     isUser = true,
-                    attachments = sentAttachments,
+                    attachments = attachments,
                 ),
             )
         }
 
-        val result = runCatching {
+        runCatching {
             val session = authRepository.ensureSession().getOrThrow()
             val apiKey = if (session.principalType == PrincipalType.GUEST) {
                 apiKeyStore.load()?.takeIf(String::isNotBlank)
                     ?: throw AgentConversationException(
-                        message = "你还没有配置 DeepSeek API Key。配置后，我才能帮你分析和整理文件。",
-                        action = AgentChatAction.CONFIGURE_API_KEY,
+                        "你还没有配置 DeepSeek API Key。配置后，我才能帮你分析和整理文件。",
+                        AgentChatAction.CONFIGURE_API_KEY,
                     )
-            } else {
-                null
-            }
+            } else null
             val conversationId = ensureConversation()
-            val activitySelection = if (requestedActivities) {
-                findActivityCandidates(query, apiKey)
-            } else {
-                null
-            }
-            val ordinalReference = if (requestedActivities) {
-                null
-            } else {
-                LocalFileIntentDetector.previousFileReference(query)
-            }
-            val ordinalFile = ordinalReference?.let { reference ->
-                if (previousResults.isEmpty()) {
-                    throw AgentConversationException(
-                        "当前会话中还没有可按序号选择的文件，请先让我查找文件。",
-                    )
-                }
-                val index = reference.zeroBasedIndex(previousResults.size)
-                val ordinalLabel = if (reference.fromEnd) {
-                    "倒数第 ${reference.position} 个"
-                } else {
-                    "第 ${reference.position} 个"
-                }
-                previousResults.getOrNull(index)
-                    ?: throw AgentConversationException(
-                        "上一轮只找到 ${previousResults.size} 个文件，无法选择$ordinalLabel。",
-                    )
-            }
-            val reusesPreviousFiles = previousResults.isNotEmpty() &&
-                (
-                    LocalFileIntentDetector.referencesPreviousFiles(query) ||
-                        previousResults.size == 1 &&
-                        LocalFileIntentDetector.isImplicitSingleFileContinuation(query)
-                )
-            val candidateSelection = when {
-                activitySelection != null -> CandidateSelection(activitySelection.files)
-                !requestedLocalFiles -> CandidateSelection.Empty
-                ordinalFile != null -> CandidateSelection(listOf(ordinalFile))
-                reusesPreviousFiles -> CandidateSelection(previousResults)
-                else -> findCandidateFiles(query, apiKey)
-            }
-            val candidates = candidateSelection.files
-            if (requestedActivities && activitySelection?.activities.isNullOrEmpty()) {
-                throw AgentConversationException(
-                    "当前时间线中没有找到符合条件的活动记录。你可以换一个时间范围或活动类型再试。",
+            val deviceId = cloudIndexSyncRepository.ensureCurrentDeviceId().getOrThrow()
+            val preferences = preferencesStore.state.value
+            val categorySummaries = preferencesStore.currentCustomFileCategories().map { category ->
+                VirtualCategorySummaryDto(
+                    categoryId = category.id,
+                    name = category.name,
+                    fileCount = category.fileIds.size,
                 )
             }
-            val agentPreferences = preferencesStore.state.value
-            val response = agentRepository.sendMessage(
+            val turnId = UUID.randomUUID().toString()
+            val chat = agentRepository.chat(
                 conversationId = conversationId,
                 content = query,
-                candidates = candidates,
-                activityCandidates = activitySelection?.activities.orEmpty(),
-                attachmentIds = attachmentIds,
+                deviceId = deviceId,
+                clientMessageId = turnId,
+                selectedFileUids = selectedFileUids,
+                attachmentIds = attachments.map(AttachmentDto::attachmentId),
+                virtualCategories = categorySummaries,
                 deepSeekApiKey = apiKey,
-                responseMode = if (
-                    requestedLocalFiles &&
-                    (!requestedActivities || mutatingOperationRequested)
-                ) {
-                    AgentResponseMode.ANSWER_AND_PLAN
-                } else {
-                    AgentResponseMode.ANSWER_ONLY
-                },
-                queryPlanId = candidateSelection.queryPlanId,
-                activityQueryPlanId = activitySelection?.queryPlanId,
-                assistantTone = agentPreferences.agentTone,
-                customToneInstruction = agentPreferences.customAgentToneInstruction,
+                assistantTone = preferences.agentTone,
+                customToneInstruction = preferences.customAgentToneInstruction,
             ).getOrThrow()
-            AgentRequestResult(
-                conversationId = conversationId,
-                candidates = candidates,
-                requestedLocalFiles = requestedLocalFiles,
-                mutatingOperationRequested = mutatingOperationRequested,
-                response = response,
-            )
-        }
 
-        result.mapCatching { requestResult ->
-            val conversationId = requestResult.conversationId
-            val candidates = requestResult.candidates
-            val response = requestResult.response
-            val plan = response.plan ?: response.assistantMessage.plan
-            val cloudFileUids = (
-                response.assistantMessage.relatedFiles.orEmpty().map { it.fileUid } +
+            if (chat.responseType == AgentChatResponseType.LOCAL_ACTIVITY_QUERY_PLAN) {
+                val localQuery = chat.activityQueryPlan?.toLocalActivityQueryOrNull()
+                    ?: throw AgentConversationException("服务端返回了无效的时间线查询计划。")
+                val activities = fileRepository.queryActivities(localQuery)
+                    .distinctBy(FileActivity::id)
+                    .take(MAX_CANDIDATE_FILES)
+                val files = fileRepository.findFilesByIds(
+                    activities.mapNotNull(FileActivity::fileId).distinct()
+                )
+                val response = agentRepository.chat(
+                    conversationId = conversationId,
+                    content = query,
+                    deviceId = deviceId,
+                    clientMessageId = turnId,
+                    activityCandidates = activities,
+                    attachmentIds = attachments.map(AttachmentDto::attachmentId),
+                    deepSeekApiKey = apiKey,
+                    activityQueryPlanId = localQuery.activityQueryPlanId,
+                    virtualCategories = categorySummaries,
+                    assistantTone = preferences.agentTone,
+                    customToneInstruction = preferences.customAgentToneInstruction,
+                ).getOrThrow()
+                AgentRequestResult(
+                    conversationId = conversationId,
+                    candidates = files,
+                    requestedLocalFiles = true,
+                    mutatingOperationRequested = false,
+                    response = response,
+                    route = response.route,
+                    responseType = response.responseType,
+                )
+            } else {
+                val localFiles = fileRepository.findFilesByUids(
+                    chat.files.map { it.fileUid }.distinct()
+                )
+                val assistant = chat.assistantMessage ?: MessageDto(
+                    id = "assistant-${UUID.randomUUID()}",
+                    role = MessageRole.ASSISTANT,
+                    content = chat.answer.orEmpty(),
+                    contentType = MessageContentType.TEXT,
+                    status = MessageStatus.COMPLETED,
+                    files = chat.files,
+                    createdAt = Instant.now().toString(),
+                )
+                AgentRequestResult(
+                    conversationId = conversationId,
+                    candidates = localFiles,
+                    requestedLocalFiles = chat.route !in setOf(AgentRoute.CHAT, AgentRoute.ACTIVITY),
+                    mutatingOperationRequested = chat.route in setOf(
+                        AgentRoute.DELETE_FILE,
+                        AgentRoute.RENAME,
+                        AgentRoute.MOVE,
+                        AgentRoute.FAVORITE,
+                        AgentRoute.CATEGORY,
+                    ),
+                    response = chat.copy(
+                        userMessageId = chat.userMessageId ?: turnId,
+                        assistantMessage = assistant.copy(files = chat.files.ifEmpty { assistant.files }),
+                    ),
+                    route = chat.route,
+                    responseType = chat.responseType,
+                )
+            }
+        }.onSuccess { result ->
+            val response = result.response
+            val assistant = response.assistantMessage ?: MessageDto(
+                id = "assistant-${UUID.randomUUID()}",
+                role = MessageRole.ASSISTANT,
+                content = response.answer.orEmpty(),
+                contentType = MessageContentType.TEXT,
+                status = MessageStatus.COMPLETED,
+                files = response.files,
+                createdAt = Instant.now().toString(),
+            )
+            val plan = response.plan ?: assistant.plan
+            val fileUids = (
+                response.files.map { it.fileUid } +
+                    assistant.files.map { it.fileUid } +
+                    assistant.relatedFiles.orEmpty().map { it.fileUid } +
                     plan?.affectedFiles.orEmpty().map { it.fileUid }
                 ).distinct()
-            val cloudFiles = fileRepository.findFilesByUids(cloudFileUids)
-            val candidatePool = (candidates + cloudFiles).distinctBy(IndexedFile::fileUid)
-            val affectedIds = plan?.affectedFileIds.orEmpty().toSet()
-            val affectedUids = plan?.affectedFiles.orEmpty().map { it.fileUid }.toSet()
-            val visibleResults = when {
-                // An operation plan is authoritative: only show files that the
-                // backend explicitly selected for the requested action.
-                affectedUids.isNotEmpty() ->
-                    candidatePool.filter { it.fileUid in affectedUids }
-                affectedIds.isNotEmpty() -> candidatePool.filter { it.id in affectedIds }
-                cloudFiles.isNotEmpty() -> cloudFiles
-
-                // A search answer may legitimately contain no operation plan.
-                // In that case the locally matched files sent with this request
-                // are the concrete results represented by the assistant text.
-                requestResult.requestedLocalFiles &&
-                    !requestResult.mutatingOperationRequested -> candidatePool
-
-                // Ordinary conversation must never expose unrelated local files.
-                else -> emptyList()
-            }
-            if (visibleResults.isNotEmpty()) {
+            val resolved = (result.candidates + fileRepository.findFilesByUids(fileUids))
+                .distinctBy(IndexedFile::fileUid)
+            if (resolved.isNotEmpty()) {
                 runCatching {
                     agentMessageFileRepository.replaceMessageFiles(
-                        conversationId = conversationId,
-                        messageId = response.assistantMessage.id,
-                        fileIds = visibleResults.map(IndexedFile::id),
+                        conversationId = result.conversationId,
+                        messageId = assistant.id,
+                        fileIds = resolved.map(IndexedFile::id),
                     )
                 }
             }
             updateConversationTitleFrom(query)
-            _uiState.update {
-                it.copy(
-                    conversationId = conversationId,
-                    messages = it.messages
-                        .map { message ->
-                            if (message.id == pendingUserMessageId) {
-                                message.copy(id = response.userMessageId)
-                            } else {
-                                message
-                            }
+            val candidateRoute = result.route.takeIf { route ->
+                result.responseType == AgentChatResponseType.FILE_LIST &&
+                    route in SELECTABLE_CANDIDATE_ROUTES
+            }
+            _uiState.update { state ->
+                state.copy(
+                    conversationId = result.conversationId,
+                    messages = state.messages.map { message ->
+                        if (message.id == pendingUserId) {
+                            message.copy(id = response.userMessageId ?: message.id)
                         }
-                        .plus(
-                            AgentChatEntry(
-                                id = response.assistantMessage.id,
-                                content = response.assistantMessage.content,
-                                isUser = false,
-                                relatedFiles = visibleResults,
-                            )
-                        ),
-                    results = if (visibleResults.isNotEmpty()) visibleResults else it.results,
+                        else message
+                    } + AgentChatEntry(
+                        id = assistant.id,
+                        content = assistant.content,
+                        isUser = false,
+                        relatedFiles = resolved,
+                    ),
+                    results = if (resolved.isEmpty()) state.results else resolved,
                     attachments = emptyList(),
                     pendingPlan = plan,
-                    hasSearched = requestResult.requestedLocalFiles,
+                    candidateRoute = candidateRoute,
+                    candidateQuery = query.takeIf { candidateRoute != null },
+                    candidateFiles = resolved.takeIf { candidateRoute != null }.orEmpty(),
+                    selectedCandidateUids = emptySet(),
+                    hasSearched = result.requestedLocalFiles,
                     isLoading = false,
                 )
             }
@@ -324,12 +369,11 @@ class AgentViewModel(
             }
         }.onFailure { error ->
             val notice = error.toAssistantNotice()
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                state.copy(
                     isLoading = false,
                     isProcessingPlan = false,
-                    hasSearched = requestedLocalFiles,
-                    messages = it.messages + AgentChatEntry(
+                    messages = state.messages + AgentChatEntry(
                         id = "assistant-notice-${System.nanoTime()}",
                         content = notice.message,
                         isUser = false,
@@ -337,6 +381,42 @@ class AgentViewModel(
                     ),
                 )
             }
+        }
+    }
+
+    fun toggleCandidateSelection(fileUid: String) {
+        val state = uiState.value
+        if (state.isLoading || state.candidateRoute == null) return
+        val maxSelection = if (state.candidateRoute == AgentRoute.RENAME) 1 else MAX_CANDIDATE_FILES
+        _uiState.update { current ->
+            val selected = current.selectedCandidateUids.toMutableSet()
+            if (!selected.add(fileUid)) {
+                selected.remove(fileUid)
+            } else if (maxSelection == 1) {
+                selected.retainAll(setOf(fileUid))
+            } else if (selected.size > maxSelection) {
+                selected.remove(fileUid)
+            }
+            current.copy(selectedCandidateUids = selected)
+        }
+    }
+
+    fun submitCandidateSelection() {
+        val state = uiState.value
+        val query = state.candidateQuery ?: return
+        if (state.selectedCandidateUids.isEmpty() || state.isLoading) return
+        _uiState.update { it.copy(command = query) }
+        search()
+    }
+
+    fun dismissCandidateSelection() {
+        _uiState.update {
+            it.copy(
+                candidateRoute = null,
+                candidateQuery = null,
+                candidateFiles = emptyList(),
+                selectedCandidateUids = emptySet(),
+            )
         }
     }
 
@@ -466,11 +546,7 @@ class AgentViewModel(
                     .distinct()
                 message.id to relatedIds
             }
-            val relatedFileIdsByMessage = recoverLegacyHistoryFileIds(
-                conversationId = conversation.id,
-                messages = remoteMessages,
-                existingFileIdsByMessage = persistedOrPlannedFileIds,
-            )
+            val relatedFileIdsByMessage = persistedOrPlannedFileIds
             val indexedFiles = runCatching {
                 fileRepository.findFilesByIds(
                     relatedFileIdsByMessage.values.flatten().distinct()
@@ -680,30 +756,83 @@ class AgentViewModel(
         }
     }
 
+    fun addFileToChat(uri: Uri) {
+        if (uri.scheme != "content" && uri.scheme != "file") {
+            _uiState.update { it.copy(error = "当前文件没有可读取的本地 URI") }
+            return
+        }
+        uploadAttachment(uri)
+    }
+
     fun uploadAttachment(uri: Uri) = viewModelScope.launch {
         if (uiState.value.isUploading) return@launch
-        if (uiState.value.attachments.size >= 5) {
+        if (!canUploadUri(uri)) return@launch
+        uploadAttachmentInternal(uri, manageUploadingState = true)
+    }
+
+    fun uploadAttachments(uris: List<Uri>) = viewModelScope.launch {
+        if (uiState.value.isUploading) return@launch
+        val remaining = (5 - uiState.value.attachments.size).coerceAtLeast(0)
+        if (remaining == 0) {
             _uiState.update { it.copy(error = "每条消息最多添加 5 个附件") }
             return@launch
         }
+        val validUris = uris
+            .filter(::canUploadUri)
+            .distinctBy(Uri::toString)
+            .take(remaining)
+        if (validUris.isEmpty()) return@launch
         _uiState.update { it.copy(isUploading = true, error = null) }
-        runCatching {
+        validUris.forEach { uri -> uploadAttachmentInternal(uri, manageUploadingState = false) }
+        _uiState.update { it.copy(isUploading = false) }
+    }
+
+    private fun canUploadUri(uri: Uri): Boolean {
+        if (uri.scheme == "content" || uri.scheme == "file") return true
+        _uiState.update { it.copy(error = "当前文件没有可读取的本地 URI") }
+        return false
+    }
+
+    private suspend fun uploadAttachmentInternal(uri: Uri, manageUploadingState: Boolean) {
+        if (uiState.value.attachments.size >= 5) {
+            _uiState.update { it.copy(error = "每条消息最多添加 5 个附件") }
+            return
+        }
+        if (manageUploadingState) _uiState.update { it.copy(isUploading = true, error = null) }
+        var uploaded: AttachmentDto? = null
+        try {
             authRepository.ensureSession().getOrThrow()
             val conversationId = ensureConversation()
-            val uploaded = attachmentRepository.uploadAttachment(conversationId, uri).getOrThrow()
-            conversationId to awaitAttachmentReady(uploaded)
-        }.onSuccess { (conversationId, attachment) ->
+            uploaded = attachmentRepository.uploadAttachment(conversationId, uri).getOrThrow()
             _uiState.update {
                 it.copy(
                     conversationId = conversationId,
-                    attachments = (it.attachments + attachment).take(5),
-                    isUploading = false,
+                    attachments = (it.attachments + requireNotNull(uploaded)).take(5),
                 )
             }
-        }.onFailure { error ->
+            val parsed = awaitAttachmentReady(requireNotNull(uploaded))
             _uiState.update {
                 it.copy(
-                    isUploading = false,
+                    attachments = it.attachments.map { item ->
+                        if (item.attachmentId == parsed.attachmentId) parsed else item
+                    },
+                    isUploading = if (manageUploadingState) false else it.isUploading,
+                )
+            }
+        } catch (error: Throwable) {
+            val current = uploaded?.let {
+                attachmentRepository.getAttachment(it.attachmentId).getOrNull()
+            }
+            _uiState.update { state ->
+                state.copy(
+                    attachments = if (current == null) {
+                        state.attachments
+                    } else {
+                        state.attachments.map { item ->
+                            if (item.attachmentId == current.attachmentId) current else item
+                        }
+                    },
+                    isUploading = if (manageUploadingState) false else state.isUploading,
                     error = error.toAttachmentUploadMessage(),
                 )
             }
@@ -736,6 +865,19 @@ class AgentViewModel(
             return@launch
         }
         _uiState.update { it.copy(isProcessingPlan = true, error = null) }
+        if (confirmed) {
+            val conversationId = uiState.value.conversationId
+                ?: run {
+                    _uiState.update { it.copy(isProcessingPlan = false, error = "当前会话尚未准备完成") }
+                    return@launch
+                }
+            val executionId = agentPlanExecutionRepository.prepare(
+                conversationId = conversationId,
+                plan = plan,
+                targetTreeUri = moveTargetTreeUri,
+            )
+            executionIdsByPlanId[plan.planId] = executionId
+        }
         val decision = if (confirmed) PlanDecision.CONFIRMED else PlanDecision.REJECTED
         if (confirmed && plan.planId in confirmedPlanIds) {
             startAndExecutePlan(plan, moveTargetTreeUri)
@@ -784,7 +926,20 @@ class AgentViewModel(
     }
 
     fun onMoveTargetSelectionCancelled() {
-        _uiState.update { it.copy(error = "已取消选择目标目录，移动计划尚未执行") }
+        val plan = uiState.value.pendingPlan
+        if (plan?.action == AgentAction.MOVE) {
+            decidePlan(false)
+        } else {
+            _uiState.update { it.copy(error = "已取消选择目标目录，移动计划尚未执行") }
+        }
+    }
+
+    fun resumeInterruptedPlan() = viewModelScope.launch {
+        val state = uiState.value
+        val plan = state.pendingPlan?.takeIf { it.planId == state.interruptedPlanId } ?: return@launch
+        if (state.isProcessingPlan) return@launch
+        _uiState.update { it.copy(isProcessingPlan = true, error = null) }
+        startAndExecutePlan(plan, state.interruptedMoveTargetUri)
     }
 
     fun toggleFavorite(id: Long) = viewModelScope.launch {
@@ -843,77 +998,6 @@ class AgentViewModel(
             }
     }
 
-    private suspend fun recoverLegacyHistoryFileIds(
-        conversationId: String,
-        messages: List<MessageDto>,
-        existingFileIdsByMessage: Map<String, List<Long>>,
-    ): Map<String, List<Long>> {
-        val resolved = existingFileIdsByMessage.toMutableMap()
-        var pendingUserMessage: MessageDto? = null
-
-        messages.asReversed().forEach { message ->
-            when (message.role) {
-                MessageRole.USER -> pendingUserMessage = message
-                MessageRole.ASSISTANT -> {
-                    val userMessage = pendingUserMessage
-                    pendingUserMessage = null
-                    if (userMessage == null ||
-                        resolved[message.id].orEmpty().isNotEmpty() ||
-                        !LocalFileIntentDetector.shouldProvideCandidates(userMessage.content) ||
-                        LocalFileIntentDetector.isMutatingOperation(userMessage.content)
-                    ) {
-                        return@forEach
-                    }
-
-                    val recoveredFiles = findHistoricalCandidateFiles(userMessage)
-                    if (recoveredFiles.isNotEmpty()) {
-                        val recoveredIds = recoveredFiles.map(IndexedFile::id)
-                        resolved[message.id] = recoveredIds
-                        runCatching {
-                            agentMessageFileRepository.replaceMessageFiles(
-                                conversationId = conversationId,
-                                messageId = message.id,
-                                fileIds = recoveredIds,
-                            )
-                        }
-                    }
-                }
-                else -> Unit
-            }
-        }
-        return resolved
-    }
-
-    private suspend fun findHistoricalCandidateFiles(
-        userMessage: MessageDto,
-    ): List<IndexedFile> {
-        val messageTimeMillis = runCatching {
-            Instant.parse(userMessage.createdAt).toEpochMilli()
-        }.getOrDefault(System.currentTimeMillis())
-        val parsedQuery = LocalFileQueryParser.parse(
-            input = userMessage.content,
-            nowMillis = messageTimeMillis,
-            zoneId = ZoneId.systemDefault(),
-        )
-        parsedQuery?.let { parsed ->
-            val queriedFiles = fileRepository.queryFiles(parsed.query)
-                .distinctBy(IndexedFile::id)
-                .take(MAX_CANDIDATE_FILES)
-            if (queriedFiles.isNotEmpty()) {
-                return queriedFiles
-            }
-        }
-
-        val keyword = LocalFileIntentDetector.extractSearchKeyword(userMessage.content)
-        return if (keyword.isBlank()) {
-            emptyList()
-        } else {
-            fileRepository.search(keyword)
-                .distinctBy(IndexedFile::id)
-                .take(MAX_CANDIDATE_FILES)
-        }
-    }
-
     private fun updateConversationTitleFrom(query: String) {
         val state = uiState.value
         val conversationId = state.conversationId ?: return
@@ -938,91 +1022,6 @@ class AgentViewModel(
                     }
                 }
         }
-    }
-
-    private suspend fun findCandidateFiles(
-        command: String,
-        deepSeekApiKey: String?,
-    ): CandidateSelection {
-        val localParsedQuery = LocalFileQueryParser.parse(command)
-        val remoteQuery = withTimeoutOrNull(FILE_QUERY_PLANNER_TIMEOUT_MILLIS) {
-            agentRepository.createFileQueryPlan(
-                request = FileQueryPlanRequest(
-                    clientRequestId = UUID.randomUUID().toString(),
-                    content = command,
-                    locale = Locale.getDefault().toLanguageTag(),
-                    timezone = ZoneId.systemDefault().id,
-                    clientNow = Instant.now().toString(),
-                ),
-                deepSeekApiKey = deepSeekApiKey,
-            ).getOrNull()?.toLocalFileQueryOrNull()
-        }
-
-        remoteQuery?.let { query ->
-            val remoteFiles = fileRepository.queryFiles(query)
-                .distinctBy { it.id }
-                .take(MAX_CANDIDATE_FILES)
-            if (remoteFiles.isNotEmpty()) {
-                return CandidateSelection(
-                    files = remoteFiles,
-                    queryPlanId = query.queryPlanId,
-                )
-            }
-        }
-
-        localParsedQuery?.let { parsed ->
-            val localFiles = fileRepository.queryFiles(parsed.query)
-                .distinctBy { it.id }
-                .take(MAX_CANDIDATE_FILES)
-            if (localFiles.isNotEmpty()) {
-                // The remote plan returned no candidates (or timed out), so do
-                // not attach its ID to a different locally normalized query.
-                return CandidateSelection(files = localFiles)
-            }
-        }
-
-        val keyword = LocalFileIntentDetector.extractSearchKeyword(command)
-        val fallbackFiles = if (keyword.isBlank()) {
-            emptyList()
-        } else {
-            fileRepository.search(keyword)
-                .distinctBy { it.id }
-                .take(MAX_CANDIDATE_FILES)
-        }
-        return CandidateSelection(files = fallbackFiles)
-    }
-
-    private suspend fun findActivityCandidates(
-        command: String,
-        deepSeekApiKey: String?,
-    ): ActivityCandidateSelection {
-        val query = withTimeoutOrNull(FILE_QUERY_PLANNER_TIMEOUT_MILLIS) {
-            agentRepository.createActivityQueryPlan(
-                request = FileQueryPlanRequest(
-                    clientRequestId = UUID.randomUUID().toString(),
-                    content = command,
-                    locale = Locale.getDefault().toLanguageTag(),
-                    timezone = ZoneId.systemDefault().id,
-                    clientNow = Instant.now().toString(),
-                ),
-                deepSeekApiKey = deepSeekApiKey,
-            ).getOrNull()?.toLocalActivityQueryOrNull()
-        } ?: throw AgentConversationException(
-            "暂时无法理解这条时间线查询，请稍后重试或明确说明时间、操作类型和文件类型。",
-        )
-
-        val activities = fileRepository.queryActivities(query)
-            .distinctBy(FileActivity::id)
-            .take(MAX_CANDIDATE_FILES)
-        val fileIds = activities.mapNotNull(FileActivity::fileId).distinct()
-        val filesById = fileRepository.findFilesByIds(fileIds).associateBy(IndexedFile::id)
-        val files = fileIds.mapNotNull(filesById::get)
-
-        return ActivityCandidateSelection(
-            activities = activities,
-            files = files,
-            queryPlanId = query.activityQueryPlanId,
-        )
     }
 
     private suspend fun awaitAttachmentReady(initial: AttachmentDto): AttachmentDto {
@@ -1052,15 +1051,48 @@ class AgentViewModel(
         moveTargetTreeUri: String? = null,
     ) {
         val targets = resolvePlanTargets(plan)
+        val finishedItems = agentPlanExecutionRepository.finishedItems(plan.planId)
+        val recovering = uiState.value.interruptedPlanId == plan.planId
+        val planFailure = if (plan.action == AgentAction.CREATE_VIRTUAL_CATEGORY) {
+            preferencesStore.createOrAssignCustomCategory(
+                categoryId = null,
+                categoryName = plan.parameters["categoryName"]?.asString,
+                fileIds = emptyList(),
+                assigned = true,
+                createIfMissing = true,
+            ).exceptionOrNull()?.toAgentPlanExecutionError(plan.action)
+        } else {
+            null
+        }
         val executedItems = when (plan.action) {
+            AgentAction.CREATE_VIRTUAL_CATEGORY -> emptyList()
             AgentAction.ADD_TO_VIRTUAL_CATEGORY,
             AgentAction.REMOVE_FROM_VIRTUAL_CATEGORY ->
-                executeCategoryPlan(plan, targets.resolved.map(ResolvedPlanTarget::fileId))
-            else -> targets.resolved.map { target ->
-                executePlanItem(plan, target, moveTargetTreeUri)
+                executeCategoryPlan(plan, targets.resolved.map(ResolvedPlanTarget::fileId)).also { results ->
+                    results.forEachIndexed { index, result ->
+                        agentPlanExecutionRepository.finishItem(plan.planId, index, result)
+                    }
+                }
+            else -> targets.resolved.mapIndexed { index, target ->
+                val existing = finishedItems[index]
+                val result = existing
+                    ?: alreadyAppliedResult(plan, target, moveTargetTreeUri)?.takeIf { recovering }
+                    ?: run {
+                        agentPlanExecutionRepository.markItemInProgress(plan.planId, index)
+                        executePlanItem(plan, target, moveTargetTreeUri)
+                    }
+                if (existing == null) {
+                    agentPlanExecutionRepository.finishItem(plan.planId, index, result)
+                }
+                result
             }
         }
-        val items = executedItems + targets.missing
+        val missingItems = if (recovering && plan.action == AgentAction.MOVE_TO_TRASH) {
+            targets.missing.map { it.copy(success = true, errorCode = null, message = null) }
+        } else {
+            targets.missing
+        }
+        val items = executedItems + missingItems
         val successfullyRemovedIds = if (plan.action == AgentAction.MOVE_TO_TRASH) {
             items.filter(PlanResultItemDto::success).map(PlanResultItemDto::localFileId).toSet()
         } else {
@@ -1092,16 +1124,20 @@ class AgentViewModel(
             emptyMap()
         }
         val status = when {
+            planFailure != null -> PlanExecutionStatus.FAILED
+            plan.action == AgentAction.CREATE_VIRTUAL_CATEGORY -> PlanExecutionStatus.SUCCEEDED
             items.all { it.success } -> PlanExecutionStatus.SUCCEEDED
             items.none { it.success } -> PlanExecutionStatus.FAILED
             else -> PlanExecutionStatus.PARTIAL_SUCCESS
         }
         val completionMessage = buildPlanCompletionMessage(plan, status, items)
-        agentRepository.reportPlanResult(
+        agentPlanExecutionRepository.saveAndReport(
             plan.planId,
             PlanResultRequest(
                 status = status,
                 items = items,
+                errorCode = planFailure?.code?.name,
+                message = planFailure?.userMessage,
                 completedAt = Instant.now().toString(),
             ),
         ).onSuccess {
@@ -1110,6 +1146,8 @@ class AgentViewModel(
             _uiState.update {
                 it.copy(
                     pendingPlan = null,
+                    interruptedPlanId = null,
+                    interruptedMoveTargetUri = null,
                     isProcessingPlan = false,
                     results = it.results.applyAgentFileChanges(
                         removedIds = successfullyRemovedIds,
@@ -1146,7 +1184,7 @@ class AgentViewModel(
             confirmedPlanIds.remove(plan.planId)
             val unsyncedMessage = listOfNotNull(
                 completionMessage,
-                "执行结果暂时无法同步到会话，请稍后重试。",
+                "执行结果已安全保存在本机，将在网络恢复后自动重试上报。",
             ).joinToString(separator = "\n\n")
             _uiState.update {
                 it.copy(
@@ -1190,6 +1228,11 @@ class AgentViewModel(
         val clientExecutionId = executionIdsByPlanId.getOrPut(plan.planId) {
             UUID.randomUUID().toString()
         }
+        agentPlanExecutionRepository.updateStage(
+            planId = plan.planId,
+            stage = AgentPlanExecutionStage.CLAIM_PENDING,
+            targetTreeUri = moveTargetTreeUri,
+        )
         agentRepository.startPlanExecution(plan.planId, clientExecutionId)
             .onSuccess { start ->
                 if (!start.executionGranted || start.status != "EXECUTING") {
@@ -1201,6 +1244,11 @@ class AgentViewModel(
                     }
                     return@onSuccess
                 }
+                agentPlanExecutionRepository.updateStage(
+                    planId = plan.planId,
+                    stage = AgentPlanExecutionStage.EXECUTING,
+                    targetTreeUri = moveTargetTreeUri,
+                )
                 executeAndReport(plan, moveTargetTreeUri)
             }
             .onFailure { error ->
@@ -1295,6 +1343,8 @@ class AgentViewModel(
                 AgentAction.ADD_TO_VIRTUAL_CATEGORY,
                 AgentAction.REMOVE_FROM_VIRTUAL_CATEGORY ->
                     error("虚拟分类必须通过批量执行入口处理")
+                AgentAction.CREATE_VIRTUAL_CATEGORY ->
+                    error("创建虚拟分类必须通过计划级执行入口处理")
             }
         }
         val failure = result.exceptionOrNull()?.toAgentPlanExecutionError(plan.action)
@@ -1306,6 +1356,31 @@ class AgentViewModel(
             errorCode = failure?.code?.name,
             message = failure?.userMessage,
         )
+    }
+
+    private fun alreadyAppliedResult(
+        plan: AgentPlanDto,
+        target: ResolvedPlanTarget,
+        moveTargetTreeUri: String?,
+    ): PlanResultItemDto? {
+        val file = target.file ?: return null
+        val applied = when (plan.action) {
+            AgentAction.RENAME -> plan.parameters["newName"]?.asString?.let { requested ->
+                file.displayName == resolveAgentRenameName(requested, file.displayName)
+            } == true
+            AgentAction.MOVE -> !moveTargetTreeUri.isNullOrBlank() && file.rootTreeUri == moveTargetTreeUri
+            AgentAction.TOGGLE_FAVORITE ->
+                plan.parameters["favorite"]?.asBoolean == file.isFavorite
+            else -> false
+        }
+        return if (applied) {
+            PlanResultItemDto(
+                localFileId = target.fileId,
+                deviceId = target.deviceId,
+                fileUid = target.fileUid,
+                success = true,
+            )
+        } else null
     }
 
     /**
@@ -1376,6 +1451,7 @@ class AgentViewModel(
                     message = "该文件已不在当前本地索引中，请重新查询后再操作",
                 )
             } else if (
+                uiState.value.interruptedPlanId != plan.planId &&
                 reference.clientVersion != null &&
                 reference.clientVersion != local.syncVersion
             ) {
@@ -1392,6 +1468,7 @@ class AgentViewModel(
                     fileId = local.id,
                     deviceId = reference.deviceId,
                     fileUid = reference.fileUid,
+                    file = local,
                 )
             }
         }
@@ -1410,6 +1487,7 @@ class AgentViewModel(
         val fileId: Long,
         val deviceId: String? = null,
         val fileUid: String? = null,
+        val file: IndexedFile? = null,
     )
 
     private data class ResolvedPlanTargets(
@@ -1467,9 +1545,15 @@ class AgentViewModel(
         "$prefix，请检查网络后重试。"
 
     companion object {
-        private const val FILE_QUERY_PLANNER_TIMEOUT_MILLIS = 8_000L
         private const val MAX_CANDIDATE_FILES = 30
         private const val MAX_VISIBLE_PLAN_FAILURES = 5
+        private val SELECTABLE_CANDIDATE_ROUTES = setOf(
+            AgentRoute.DELETE_FILE,
+            AgentRoute.RENAME,
+            AgentRoute.MOVE,
+            AgentRoute.FAVORITE,
+            AgentRoute.CATEGORY,
+        )
         private val NON_MUTATING_ACTIONS = setOf(
             AgentAction.SEARCH,
             AgentAction.CLEANUP_SUGGESTION,
@@ -1490,6 +1574,8 @@ class AgentViewModel(
             agentMessageFileRepository: AgentMessageFileRepository,
             apiKeyStore: SecureApiKeyStore,
             preferencesStore: AppPreferencesStore,
+            cloudIndexSyncRepository: CloudIndexSyncRepository,
+            agentPlanExecutionRepository: AgentPlanExecutionRepository,
         ) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = AgentViewModel(
@@ -1501,6 +1587,8 @@ class AgentViewModel(
                     agentMessageFileRepository = agentMessageFileRepository,
                     apiKeyStore = apiKeyStore,
                     preferencesStore = preferencesStore,
+                    cloudIndexSyncRepository = cloudIndexSyncRepository,
+                    agentPlanExecutionRepository = agentPlanExecutionRepository,
                 ) as T
         }
     }
@@ -1514,6 +1602,9 @@ internal fun resolveAgentRenameName(
         .trim()
         .trim('"', '\'', '“', '”')
     require(normalizedName.isNotBlank()) { "新文件名不能为空" }
+    require(normalizedName != "." && normalizedName != "..") { "文件名不能是 . 或 .." }
+    require('/' !in normalizedName && '\\' !in normalizedName) { "文件名不能包含路径分隔符" }
+    require(normalizedName.none(Char::isISOControl)) { "文件名不能包含控制字符" }
 
     val originalExtension = originalName
         ?.takeIf { name -> name.lastIndexOf('.') > 0 }

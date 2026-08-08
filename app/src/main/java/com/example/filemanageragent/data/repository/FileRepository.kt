@@ -1,7 +1,6 @@
 package com.example.filemanageragent.data.repository
 
 import com.example.filemanageragent.domain.model.IndexedFile
-import com.example.filemanageragent.domain.model.LocalFileQuery
 import com.example.filemanageragent.domain.model.LocalActivityQuery
 import com.example.filemanageragent.domain.model.FileActivity
 import com.example.filemanageragent.domain.model.ManagedDirectory
@@ -30,7 +29,6 @@ interface FileRepository {
     fun observeLargeFiles(minimumBytes: Long = 500L * 1024 * 1024): Flow<List<IndexedFile>>
     fun observeTodaySummary(dayStartMillis: Long): Flow<Pair<Int, Long>>
     suspend fun search(query: String): List<IndexedFile>
-    suspend fun queryFiles(query: LocalFileQuery): List<IndexedFile>
     suspend fun queryActivities(query: LocalActivityQuery): List<FileActivity>
     suspend fun findFilesByIds(fileIds: List<Long>): List<IndexedFile>
     suspend fun findFilesByUids(fileUids: List<String>): List<IndexedFile>

@@ -2,8 +2,6 @@ package com.example.filemanageragent.data.remote
 
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
-import okhttp3.ResponseBody
-import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -14,7 +12,6 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
-import retrofit2.http.Streaming
 
 interface FileMateApiService {
     @POST("auth/login")
@@ -96,32 +93,12 @@ interface FileMateApiService {
         @Query("limit") limit: Int = 50,
     ): ApiEnvelope<CursorPageDto<MessageDto>>
 
-    @POST("conversations/{conversationId}/messages")
-    suspend fun sendAgentMessage(
+    @POST("conversations/{conversationId}/messages/chat")
+    suspend fun chatWithAgent(
         @Path("conversationId") conversationId: String,
         @Header("X-DeepSeek-Api-Key") deepSeekApiKey: String?,
-        @Body request: SendMessageRequest,
-    ): ApiEnvelope<AgentResponseDto>
-
-    @Streaming
-    @POST("conversations/{conversationId}/messages/stream")
-    suspend fun streamAgentMessage(
-        @Path("conversationId") conversationId: String,
-        @Header("X-DeepSeek-Api-Key") deepSeekApiKey: String?,
-        @Body request: SendMessageRequest,
-    ): Response<ResponseBody>
-
-    @POST("agent/file-query-plans")
-    suspend fun createFileQueryPlan(
-        @Header("X-DeepSeek-Api-Key") deepSeekApiKey: String?,
-        @Body request: FileQueryPlanRequest,
-    ): ApiEnvelope<FileQueryPlanDto>
-
-    @POST("agent/activity-query-plans")
-    suspend fun createActivityQueryPlan(
-        @Header("X-DeepSeek-Api-Key") deepSeekApiKey: String?,
-        @Body request: FileQueryPlanRequest,
-    ): ApiEnvelope<ActivityQueryPlanDto>
+        @Body request: AgentChatRequest,
+    ): ApiEnvelope<AgentChatResponseDto>
 
     @Multipart
     @POST("conversations/{conversationId}/attachments")

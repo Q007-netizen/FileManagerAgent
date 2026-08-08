@@ -111,6 +111,8 @@ fun FileManagerNavHost(
                 agentMessageFileRepository = container.agentMessageFileRepository,
                 apiKeyStore = container.apiKeyStore,
                 preferencesStore = container.preferencesStore,
+                cloudIndexSyncRepository = container.cloudIndexSyncRepository,
+                agentPlanExecutionRepository = container.agentPlanExecutionRepository,
                 onBack = navController::navigateUp,
                 onOpenApiKey = { navController.navigate(DetailRoutes.ApiKey) },
                 onOpenDetails = { navController.navigate(DetailRoutes.fileDetail(it)) },

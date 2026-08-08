@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -63,17 +64,19 @@ import com.example.filemanageragent.data.repository.AgentRepository
 import com.example.filemanageragent.data.repository.AgentMessageFileRepository
 import com.example.filemanageragent.data.repository.AttachmentRepository
 import com.example.filemanageragent.data.repository.ConversationRepository
+import com.example.filemanageragent.data.repository.CloudIndexSyncRepository
+import com.example.filemanageragent.data.repository.AgentPlanExecutionRepository
 import com.example.filemanageragent.data.remote.AttachmentDto
+import com.example.filemanageragent.data.remote.AttachmentParseStatus
 import com.example.filemanageragent.data.remote.AgentAction
 import com.example.filemanageragent.data.remote.AgentPlanDto
+import com.example.filemanageragent.data.remote.AgentRoute
 import com.example.filemanageragent.data.security.SecureApiKeyStore
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
+import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.ui.FileMateAppIcon
 import com.example.filemanageragent.ui.feature.common.EmptyState
 import com.example.filemanageragent.ui.feature.files.FileListItem
-import com.example.filemanageragent.ui.feature.files.ALL_FILE_CATEGORY
-import com.example.filemanageragent.ui.feature.files.FileCategoryHeader
-import com.example.filemanageragent.ui.feature.files.fileCategorySections
 import com.example.filemanageragent.ui.feature.files.openFile
 import com.example.filemanageragent.ui.feature.files.shareFile
 import com.example.filemanageragent.ui.feature.preview.FilePreviewKind
@@ -91,6 +94,8 @@ fun AgentScreen(
     agentMessageFileRepository: AgentMessageFileRepository,
     apiKeyStore: SecureApiKeyStore,
     preferencesStore: AppPreferencesStore,
+    cloudIndexSyncRepository: CloudIndexSyncRepository,
+    agentPlanExecutionRepository: AgentPlanExecutionRepository,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenDetails: (Long) -> Unit,
@@ -106,6 +111,8 @@ fun AgentScreen(
             agentMessageFileRepository = agentMessageFileRepository,
             apiKeyStore = apiKeyStore,
             preferencesStore = preferencesStore,
+            cloudIndexSyncRepository = cloudIndexSyncRepository,
+            agentPlanExecutionRepository = agentPlanExecutionRepository,
         )
     ),
 ) {
@@ -140,15 +147,17 @@ fun AgentScreen(
             if (!spoken.isNullOrBlank()) viewModel.updateCommand(spoken)
         }
     }
-    val attachmentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let {
+    val attachmentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
-                    it,
+                    uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            viewModel.uploadAttachment(it)
+        }
+        if (uris.isNotEmpty()) {
+            viewModel.uploadAttachments(uris)
         }
     }
     val moveTargetLauncher = rememberLauncherForActivityResult(
@@ -209,6 +218,8 @@ fun AgentScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 state.messages.forEach { message ->
+                    val isActiveCandidateMessage = state.candidateRoute != null &&
+                        message.id == state.messages.lastOrNull()?.id
                     item(key = "message-${message.id}") {
                         AgentMessageBubble(
                             message = message,
@@ -223,17 +234,14 @@ fun AgentScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        fileCategorySections(
-                            files = message.relatedFiles,
-                            selectedCategory = ALL_FILE_CATEGORY,
-                        ).forEach { section ->
-                            item(key = "result-category-${message.id}-${section.category}") {
-                                FileCategoryHeader(section.category, section.files.size)
-                            }
-                            items(
-                                items = section.files,
-                                key = { file -> "message-result-${message.id}-${file.id}" },
-                            ) { file ->
+                        items(
+                            items = message.relatedFiles,
+                            key = { file -> "message-result-${message.id}-${file.id}" },
+                        ) { file ->
+                                val isCandidateFile = isActiveCandidateMessage &&
+                                    state.candidateFiles.any { candidate ->
+                                        candidate.fileUid == file.fileUid
+                                    }
                                 FileListItem(
                                     file = file,
                                     onOpen = {
@@ -256,14 +264,47 @@ fun AgentScreen(
                                     onShare = { shareFile(context, file) },
                                     onToggleFavorite = { viewModel.toggleFavorite(file.id) },
                                     onDetails = { onOpenDetails(file.id) },
+                                    isSelectionMode = isCandidateFile,
+                                    isSelected = file.fileUid in state.selectedCandidateUids,
+                                    isSingleSelection = state.candidateRoute == AgentRoute.RENAME,
+                                    selectionEnabled = !state.isLoading,
+                                    onSelectionToggle = {
+                                        viewModel.toggleCandidateSelection(file.fileUid)
+                                    },
+                                    onAddToChat = if (!isCandidateFile &&
+                                        !state.isUploading && state.attachments.size < 5
+                                    ) {
+                                        {
+                                            val uri = android.net.Uri.parse(file.uri)
+                                            if (uri.scheme == "content") {
+                                                runCatching {
+                                                    context.contentResolver.takePersistableUriPermission(
+                                                        uri,
+                                                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                                    )
+                                                }
+                                            }
+                                            viewModel.addFileToChat(uri)
+                                        }
+                                    } else null,
                                 )
-                            }
                         }
                     }
                 }
                 if (state.isLoading) {
                     item(key = "agent-thinking") {
                         AgentThinkingBubble()
+                    }
+                }
+                state.candidateRoute?.let { route ->
+                    item(key = "agent-candidates-$route") {
+                        AgentCandidateSelectionActions(
+                            route = route,
+                            selectedCount = state.selectedCandidateUids.size,
+                            isSubmitting = state.isLoading,
+                            onSubmit = viewModel::submitCandidateSelection,
+                            onDismiss = viewModel::dismissCandidateSelection,
+                        )
                     }
                 }
                 state.pendingPlan?.let { plan ->
@@ -279,8 +320,11 @@ fun AgentScreen(
                                     }
                             },
                             isProcessing = state.isProcessingPlan,
+                            isResume = plan.planId == state.interruptedPlanId,
                             onConfirm = {
-                                if (plan.action == AgentAction.MOVE) {
+                                if (plan.planId == state.interruptedPlanId) {
+                                    viewModel.resumeInterruptedPlan()
+                                } else if (plan.action == AgentAction.MOVE) {
                                     moveTargetLauncher.launch(null)
                                 } else {
                                     viewModel.decidePlan(true)
@@ -313,8 +357,12 @@ fun AgentScreen(
             command = state.command,
             onCommandChange = viewModel::updateCommand,
             onSearch = viewModel::search,
-            onAttach = { attachmentLauncher.launch(arrayOf("*/*")) },
+            onAttach = viewModel::openAttachmentPicker,
             isUploading = state.isUploading,
+            isParsingAttachments = state.attachments.any {
+                it.parseStatus == AttachmentParseStatus.QUEUED ||
+                    it.parseStatus == AttachmentParseStatus.PARSING
+            },
             isSending = state.isLoading,
             isReadOnly = state.isConversationReadOnly,
             onVoice = {
@@ -327,6 +375,39 @@ fun AgentScreen(
                     .onFailure { Toast.makeText(context, "当前设备没有可用的语音识别服务", Toast.LENGTH_SHORT).show() }
             },
         )
+        if (state.isAttachmentPickerVisible) {
+            AgentAttachmentPicker(
+                files = state.attachmentPickerFiles,
+                customCategories = state.attachmentPickerCustomCategories,
+                isLoading = state.isLoadingAttachmentPicker,
+                remainingSlots = (5 - state.attachments.size).coerceAtLeast(0),
+                existingAttachmentKeys = state.attachments
+                    .map { "${it.fileName}:${it.sizeBytes}" }
+                    .toSet(),
+                onDismiss = viewModel::closeAttachmentPicker,
+                onSelect = { files ->
+                    val uris = files.mapNotNull { file ->
+                        runCatching { android.net.Uri.parse(file.uri) }.getOrNull()
+                    }
+                    uris.forEach { uri ->
+                        if (uri.scheme == "content") {
+                            runCatching {
+                                context.contentResolver.takePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                                )
+                            }
+                        }
+                    }
+                    viewModel.closeAttachmentPicker()
+                    viewModel.uploadAttachments(uris)
+                },
+                onSystemPicker = {
+                    viewModel.closeAttachmentPicker()
+                    attachmentLauncher.launch(arrayOf("*/*"))
+                },
+            )
+        }
     }
     if (state.isConversationHistoryVisible) {
         ConversationHistorySheet(
@@ -342,6 +423,55 @@ fun AgentScreen(
             onRename = viewModel::renameConversation,
             onDelete = viewModel::deleteConversation,
         )
+    }
+}
+
+@Composable
+private fun AgentCandidateSelectionActions(
+    route: AgentRoute,
+    selectedCount: Int,
+    isSubmitting: Boolean,
+    onSubmit: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isSingleSelection = route == AgentRoute.RENAME
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = if (isSingleSelection) {
+                "请在文件卡片中选择一个文件"
+            } else {
+                "请直接点击文件卡片进行多选，最多选择 30 个"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (selectedCount == 0) "尚未选择" else "已选择 $selectedCount 个",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selectedCount == 0) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("取消") }
+                Button(
+                    onClick = onSubmit,
+                    enabled = selectedCount > 0 && !isSubmitting,
+                ) {
+                    Text(if (isSubmitting) "提交中" else "继续")
+                }
+            }
+        }
     }
 }
 
@@ -396,6 +526,7 @@ private fun AgentInputBar(
     onVoice: () -> Unit,
     onAttach: () -> Unit,
     isUploading: Boolean,
+    isParsingAttachments: Boolean,
     isSending: Boolean,
     isReadOnly: Boolean,
 ) {
@@ -443,13 +574,25 @@ private fun AgentInputBar(
             }
             IconButton(
                 onClick = onSearch,
-                enabled = command.isNotBlank() && !isSending && !isReadOnly,
+                enabled = command.isNotBlank() && !isParsingAttachments && !isSending && !isReadOnly,
                 modifier = Modifier.background(
-                    if (command.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    if (command.isNotBlank() && !isParsingAttachments) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
                     CircleShape,
                 ),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "搜索", tint = if (command.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    Icons.AutoMirrored.Outlined.Send,
+                    contentDescription = if (isParsingAttachments) "等待附件解析完成" else "搜索",
+                    tint = if (command.isNotBlank() && !isParsingAttachments) {
+                        Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
             }
         }
     }
@@ -482,6 +625,7 @@ private fun AgentPlanCard(
     plan: AgentPlanDto,
     fileNames: List<String>,
     isProcessing: Boolean,
+    isResume: Boolean,
     onConfirm: () -> Unit,
     onReject: () -> Unit,
 ) {
@@ -557,7 +701,7 @@ private fun AgentPlanCard(
                         Text("拒绝")
                     }
                     Button(onClick = onConfirm, enabled = !isProcessing) {
-                        Text(if (isProcessing) "处理中…" else "确认执行")
+                        Text(if (isProcessing) "处理中…" else if (isResume) "继续执行" else "确认执行")
                     }
                 }
             }
@@ -572,6 +716,7 @@ private fun AgentAction.displayLabel(): String = when (this) {
     AgentAction.TOGGLE_FAVORITE -> "修改收藏状态"
     AgentAction.ADD_TO_VIRTUAL_CATEGORY -> "加入虚拟分类"
     AgentAction.REMOVE_FROM_VIRTUAL_CATEGORY -> "移出虚拟分类"
+    AgentAction.CREATE_VIRTUAL_CATEGORY -> "创建虚拟分类"
     AgentAction.SEARCH -> "查找文件"
     AgentAction.CLEANUP_SUGGESTION -> "清理建议"
     AgentAction.ANSWER_ONLY -> "仅回答"
@@ -591,6 +736,8 @@ private fun AgentPlanDto.parameterDescription(): String? = when (action) {
     AgentAction.REMOVE_FROM_VIRTUAL_CATEGORY ->
         parameters["categoryName"]?.asString?.let { "分类：$it" }
             ?: parameters["categoryId"]?.asString?.let { "分类 ID：$it" }
+    AgentAction.CREATE_VIRTUAL_CATEGORY ->
+        parameters["categoryName"]?.asString?.let { "分类：$it" }
     AgentAction.MOVE_TO_TRASH ->
         "文件将进入 FileMate 安全回收站，可在保留期内恢复"
     AgentAction.SEARCH,
@@ -617,12 +764,19 @@ private fun AttachmentQueue(
                     modifier = Modifier.padding(start = 12.dp, end = 3.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        attachment.fileName,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.widthIn(max = 180.dp),
-                        maxLines = 1,
-                    )
+                    Column(modifier = Modifier.widthIn(max = 180.dp)) {
+                        Text(
+                            attachment.fileName,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                        Text(
+                            attachment.parseStatus.chatLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = .75f),
+                            maxLines = 1,
+                        )
+                    }
                     IconButton(
                         onClick = { onRemove(attachment.attachmentId) },
                         modifier = Modifier.size(32.dp),
@@ -637,4 +791,14 @@ private fun AttachmentQueue(
             }
         }
     }
+}
+
+private fun AttachmentParseStatus.chatLabel(): String = when (this) {
+    AttachmentParseStatus.QUEUED -> "等待解析"
+    AttachmentParseStatus.PARSING -> "正在解析"
+    AttachmentParseStatus.READY -> "已解析"
+    AttachmentParseStatus.TRUNCATED -> "已解析 · 内容较长"
+    AttachmentParseStatus.UNSUPPORTED -> "不支持解析"
+    AttachmentParseStatus.FAILED -> "解析失败"
+    AttachmentParseStatus.DELETED -> "附件已删除"
 }

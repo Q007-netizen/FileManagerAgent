@@ -19,7 +19,7 @@ import com.example.filemanageragent.data.local.entity.FileActivityEntity
 import com.example.filemanageragent.data.local.entity.FileEntity
 import com.example.filemanageragent.data.local.entity.ManagedDirectoryEntity
 import com.example.filemanageragent.data.local.entity.TrashEntity
-import com.example.filemanageragent.data.local.query.LocalFileQuerySqlBuilder
+import com.example.filemanageragent.data.local.query.LocalActivityQuerySqlBuilder
 import com.example.filemanageragent.data.local.toDomain
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.scanner.SafFileScanner
@@ -30,7 +30,6 @@ import com.example.filemanageragent.data.shizuku.ShizukuAccessManager
 import com.example.filemanageragent.data.shizuku.ShizukuQqContract
 import com.example.filemanageragent.domain.model.FileActivity
 import com.example.filemanageragent.domain.model.IndexedFile
-import com.example.filemanageragent.domain.model.LocalFileQuery
 import com.example.filemanageragent.domain.model.LocalActivityQuery
 import com.example.filemanageragent.domain.model.ActivityQuerySource
 import com.example.filemanageragent.domain.model.FileQuerySortDirection
@@ -135,59 +134,9 @@ class LocalFileRepository(
         if (query.isBlank()) emptyList() else fileDao.search(query.trim()).map { it.toDomain() }
     }
 
-    override suspend fun queryFiles(query: LocalFileQuery): List<IndexedFile> =
-        withContext(Dispatchers.IO) {
-            fileDao.queryFiles(LocalFileQuerySqlBuilder.build(query)).map { it.toDomain() }
-        }
-
     override suspend fun queryActivities(query: LocalActivityQuery): List<FileActivity> =
         withContext(Dispatchers.IO) {
-            val normalized = query.normalized()
-            val allowedActions = normalized.actions
-                .flatMap { it.timelineActions }
-                .toSet()
-            val categoryValues = normalized.categories
-                .flatMap { it.databaseValues }
-                .toSet()
-
-            activityDao.findRecent(ACTIVITY_QUERY_LIMIT)
-                .asSequence()
-                .map { it.toDomain() }
-                .filter { activity ->
-                    allowedActions.isEmpty() || activity.action in allowedActions
-                }
-                .filter { activity ->
-                    normalized.occurredAfterMillis == null ||
-                        activity.occurredAtMillis >= normalized.occurredAfterMillis
-                }
-                .filter { activity ->
-                    normalized.occurredBeforeMillis == null ||
-                        activity.occurredAtMillis <= normalized.occurredBeforeMillis
-                }
-                .filter { activity ->
-                    normalized.keywords.isEmpty() ||
-                        normalized.keywords.any { keyword ->
-                            activity.fileName.contains(keyword, ignoreCase = true) ||
-                                activity.detail.contains(keyword, ignoreCase = true)
-                        }
-                }
-                .filter { activity ->
-                    categoryValues.isEmpty() ||
-                        activity.fileName.activityCategory() in categoryValues
-                }
-                .filter { activity ->
-                    normalized.sources.isEmpty() ||
-                        activity.activitySource() in normalized.sources
-                }
-                .let { activities ->
-                    if (normalized.sortDirection == FileQuerySortDirection.ASC) {
-                        activities.sortedBy(FileActivity::occurredAtMillis)
-                    } else {
-                        activities.sortedByDescending(FileActivity::occurredAtMillis)
-                    }
-                }
-                .take(normalized.limit)
-                .toList()
+            activityDao.query(LocalActivityQuerySqlBuilder.build(query)).map { it.toDomain() }
         }
 
     override suspend fun findFilesByIds(fileIds: List<Long>): List<IndexedFile> =
@@ -211,10 +160,15 @@ class LocalFileRepository(
             if (fileUids.isEmpty()) {
                 emptyList()
             } else {
-                fileUids.chunked(MAX_SQL_IN_ARGUMENTS)
-                    .flatMap { fileDao.findByUids(it) }
+                val uniqueFileUids = fileUids.distinct()
+                val filesByUid = uniqueFileUids
+                    .chunked(MAX_SQL_IN_ARGUMENTS)
+                    .flatMap { uids -> fileDao.findByUids(uids) }
                     .filter(FileEntity::exists)
-                    .map { it.toDomain() }
+                    .associateBy(FileEntity::fileUid)
+                uniqueFileUids.mapNotNull { fileUid ->
+                    filesByUid[fileUid]?.toDomain()
+                }
             }
         }
 
@@ -552,9 +506,12 @@ class LocalFileRepository(
 
     override suspend fun rename(fileId: Long, newName: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            require(newName.isNotBlank()) { "文件名不能为空" }
+            require(newName == newName.trim() && newName.isNotBlank()) { "文件名不能为空或包含首尾空格" }
+            require(newName != "." && newName != "..") { "文件名不能是 . 或 .." }
             require('/' !in newName && '\\' !in newName) { "文件名不能包含路径分隔符" }
+            require(newName.none(Char::isISOControl)) { "文件名不能包含控制字符" }
             val file = requireNotNull(fileDao.findById(fileId)) { "文件不存在" }
+            if (file.displayName == newName) return@runCatching
             val sourceUri = Uri.parse(file.uri)
             val renamedUri = if (ShizukuQqContract.isQqFileUri(context, sourceUri)) {
                 val renamedRelative = shizukuAccessManager.rename(

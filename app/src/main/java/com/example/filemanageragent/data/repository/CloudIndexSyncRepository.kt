@@ -1,7 +1,9 @@
 package com.example.filemanageragent.data.repository
 
 import android.net.Uri
+import androidx.room.withTransaction
 import com.example.filemanageragent.BuildConfig
+import com.example.filemanageragent.data.local.FileManagerDatabase
 import com.example.filemanageragent.data.local.dao.FileActivityDao
 import com.example.filemanageragent.data.local.dao.FileDao
 import com.example.filemanageragent.data.local.dao.SyncOutboxDao
@@ -43,6 +45,7 @@ import kotlinx.coroutines.flow.flowOf
  */
 class CloudIndexSyncRepository(
     private val api: FileMateApiService,
+    private val database: FileManagerDatabase,
     private val fileDao: FileDao,
     private val activityDao: FileActivityDao,
     private val syncStateDao: SyncStateDao,
@@ -55,10 +58,10 @@ class CloudIndexSyncRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeStatus(): Flow<CloudIndexSyncStatus> =
         sessionStore.sessionFlow.flatMapLatest { session ->
-            if (session?.principalType != PrincipalType.ACCOUNT || session.principalId == null) {
+            if (session?.principalId == null) {
                 flowOf(CloudIndexSyncStatus(accountEnabled = false))
             } else {
-                val ownerKey = "ACCOUNT:${session.principalId}"
+                val ownerKey = ownerKey(session.principalType, session.principalId)
                 combine(
                     syncStateDao.observe(ownerKey),
                     outboxDao.observePendingCount(ownerKey),
@@ -79,11 +82,9 @@ class CloudIndexSyncRepository(
     suspend fun synchronize(): Result<DeviceSyncStateDto?> = runCatching {
         val baseline = syncBaseline().getOrThrow() ?: return@runCatching null
         if (baseline.baselineStatus != "COMPLETED") return@runCatching baseline
-        val session = sessionStore.read()
-            ?.takeIf { it.principalType == PrincipalType.ACCOUNT }
-            ?: return@runCatching baseline
+        val session = sessionStore.read() ?: return@runCatching baseline
         val principalId = session.principalId ?: return@runCatching baseline
-        val ownerKey = "ACCOUNT:$principalId"
+        val ownerKey = ownerKey(session.principalType, principalId)
         outboxWriter.reconcileCategorySnapshot(
             preferencesStore.currentCustomFileCategories(),
         )
@@ -95,36 +96,34 @@ class CloudIndexSyncRepository(
 
     /**
      * Worker 每轮达到批次上限后用它判断是否需要继续排队。
-     * 只检查当前固定账号，退出登录后不会替旧账号继续上传。
+     * 只检查当前账号或访客主体；主体切换后不会替旧主体继续上传。
      */
     suspend fun pendingChangeCount(): Int {
-        val session = sessionStore.read()
-            ?.takeIf { it.principalType == PrincipalType.ACCOUNT }
-            ?: return 0
+        val session = sessionStore.read() ?: return 0
         val principalId = session.principalId ?: return 0
-        return outboxDao.pendingCount("ACCOUNT:$principalId")
+        return outboxDao.pendingCount(ownerKey(session.principalType, principalId))
     }
 
     suspend fun syncBaseline(): Result<DeviceSyncStateDto?> = runCatching {
-        val session = sessionStore.read()
-            ?.takeIf { it.principalType == PrincipalType.ACCOUNT }
-            ?: return@runCatching null
+        val session = sessionStore.read() ?: return@runCatching null
         val principalId = session.principalId ?: error("当前登录会话缺少 principalId，请重新登录")
-        val ownerKey = "ACCOUNT:$principalId"
-        val localState = syncStateDao.find(ownerKey) ?: createState(ownerKey, principalId)
+        val ownerKey = ownerKey(session.principalType, principalId)
+        val localState = syncStateDao.find(ownerKey) ?: createState(ownerKey)
 
         try {
-            val registered = apiResult {
-                api.registerDevice(
-                    DeviceRegistrationRequest(
-                        deviceId = localState.deviceId,
-                        generationId = localState.generationId,
-                        deviceName = sessionStore.deviceName,
-                        appVersion = BuildConfig.VERSION_NAME,
-                    )
-                )
-            }.getOrThrow()
-            saveRemoteState(ownerKey, localState, registered)
+            var activeState = localState
+            var registered = registerDevice(activeState)
+
+            // A retry of an unfinished baseline keeps the same generation. If a
+            // previously completed baseline is no longer accepted by the server,
+            // start a genuinely new snapshot generation instead of reusing old
+            // batch/idempotency keys.
+            if (shouldRotateGeneration(localState.baselineStatus, registered.baselineStatus)) {
+                activeState = rotateGeneration(ownerKey, localState)
+                registered = registerDevice(activeState)
+            }
+
+            saveRemoteState(ownerKey, activeState, registered)
             if (registered.baselineStatus == "COMPLETED") {
                 return@runCatching registered
             }
@@ -139,29 +138,29 @@ class CloudIndexSyncRepository(
             val started = apiResult {
                 api.startBaseline(
                     BaselineStartRequest(
-                        deviceId = localState.deviceId,
-                        generationId = localState.generationId,
+                        deviceId = activeState.deviceId,
+                        generationId = activeState.generationId,
                         expectedFileCount = files.size.toLong(),
                         expectedDigest = expectedDigest,
                     )
                 )
             }.getOrThrow()
-            saveRemoteState(ownerKey, localState, started)
+            saveRemoteState(ownerKey, activeState, started)
 
             files.chunked(BATCH_SIZE).forEach { batch ->
-                val batchId = deterministicBatchId(localState.generationId, batch)
+                val batchId = deterministicBatchId(activeState.generationId, batch)
                 val result = apiResult {
                     api.uploadBaselineFiles(
                         BaselineFilesRequest(
-                            deviceId = localState.deviceId,
-                            generationId = localState.generationId,
+                            deviceId = activeState.deviceId,
+                            generationId = activeState.generationId,
                             batchId = batchId,
                             files = batch,
                         )
                     )
                 }.getOrThrow()
                 syncStateDao.upsert(
-                    localState.copy(
+                    activeState.copy(
                         baselineStatus = "UPLOADING",
                         expectedFileCount = files.size.toLong(),
                         receivedFileCount = result.receivedFileCount,
@@ -173,12 +172,12 @@ class CloudIndexSyncRepository(
             val completed = apiResult {
                 api.completeBaseline(
                     BaselineCompleteRequest(
-                        deviceId = localState.deviceId,
-                        generationId = localState.generationId,
+                        deviceId = activeState.deviceId,
+                        generationId = activeState.generationId,
                     )
                 )
             }.getOrThrow()
-            saveRemoteState(ownerKey, localState, completed)
+            saveRemoteState(ownerKey, activeState, completed)
             completed
         } catch (error: Throwable) {
             val latestState = syncStateDao.find(ownerKey) ?: localState
@@ -187,16 +186,63 @@ class CloudIndexSyncRepository(
         }
     }
 
-    private suspend fun createState(ownerKey: String, principalId: Long): SyncStateEntity {
+    private suspend fun createState(ownerKey: String): SyncStateEntity {
         // 安装 UUID 与账号 ID 共同派生设备 UUID：同账号重登保持稳定，切换账号也不会串设备。
         val deviceId = UUID.nameUUIDFromBytes(
-            "${sessionStore.installationId}:ACCOUNT:$principalId".toByteArray(StandardCharsets.UTF_8)
+            "${sessionStore.installationId}:$ownerKey".toByteArray(StandardCharsets.UTF_8)
         ).toString()
         return SyncStateEntity(
             ownerKey = ownerKey,
             deviceId = deviceId,
             generationId = UUID.randomUUID().toString(),
         ).also { syncStateDao.upsert(it) }
+    }
+
+    /** Registers the current account or guest device and returns its stable public UUID. */
+    suspend fun ensureCurrentDeviceId(): Result<String> = runCatching {
+        syncBaseline().getOrThrow()?.deviceId
+            ?: error("当前会话无法建立文件索引设备")
+    }
+
+    private fun ownerKey(type: PrincipalType, principalId: Long): String =
+        "${type.name}:$principalId"
+
+    private suspend fun registerDevice(state: SyncStateEntity): DeviceSyncStateDto {
+        val remote = apiResult {
+            api.registerDevice(
+                DeviceRegistrationRequest(
+                    deviceId = state.deviceId,
+                    generationId = state.generationId,
+                    deviceName = sessionStore.deviceName,
+                    appVersion = BuildConfig.VERSION_NAME,
+                )
+            )
+        }.getOrThrow()
+        check(remote.generationId == state.generationId) {
+            "服务端返回了不匹配的同步 generationId"
+        }
+        return remote
+    }
+
+    private suspend fun rotateGeneration(
+        ownerKey: String,
+        previous: SyncStateEntity,
+    ): SyncStateEntity {
+        val next = previous.copy(
+            generationId = UUID.randomUUID().toString(),
+            baselineStatus = "NOT_STARTED",
+            expectedFileCount = 0,
+            receivedFileCount = 0,
+            lastClientSequence = 0,
+            lastServerRevision = 0,
+            lastSyncAtMillis = null,
+            lastError = null,
+        )
+        database.withTransaction {
+            outboxDao.prepareForNewGeneration(ownerKey)
+            syncStateDao.upsert(next)
+        }
+        return next
     }
 
     private suspend fun saveRemoteState(
@@ -494,6 +540,11 @@ class CloudIndexSyncRepository(
         }
     )
 
+    private fun shouldRotateGeneration(
+        localBaselineStatus: String,
+        remoteBaselineStatus: String,
+    ): Boolean = localBaselineStatus == "COMPLETED" && remoteBaselineStatus != "COMPLETED"
+
     private fun deterministicBatchId(
         generationId: String,
         files: List<BaselineFileItemDto>,
@@ -534,7 +585,7 @@ data class CloudIndexSyncStatus(
 ) {
     val displayValue: String
         get() = when {
-            !accountEnabled -> "登录后启用"
+            !accountEnabled -> "建立会话后启用"
             lastError != null -> "需要重试"
             baselineStatus == "COMPLETED" && pendingChangeCount > 0 -> "待同步 $pendingChangeCount 项"
             baselineStatus == "COMPLETED" -> "已同步"
