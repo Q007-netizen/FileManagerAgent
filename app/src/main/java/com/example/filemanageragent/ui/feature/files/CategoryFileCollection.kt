@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
@@ -358,7 +358,7 @@ private fun CategoryFileResultCard(
             ),
         shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) FileManagerColors.ResultBlueSoft.copy(alpha = .55f) else Color.White,
+                containerColor = if (selected) FileManagerColors.ResultBlueSoft.copy(alpha = .55f) else FileManagerColors.Surface,
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
@@ -484,7 +484,7 @@ private fun CategoryMoreMenu(
                 if (file.isFavorite) Icons.Rounded.Star else Icons.Outlined.StarBorder,
             ) { expanded = false; onToggleFavorite() }
             CategoryMenuItem("重命名", Icons.Outlined.Edit) { expanded = false; onRename() }
-            CategoryMenuItem("添加到分类", Icons.Outlined.Label) { expanded = false; onCategorize() }
+            CategoryMenuItem("添加到分类", Icons.AutoMirrored.Outlined.Label) { expanded = false; onCategorize() }
             CategoryMenuItem("移动到", Icons.AutoMirrored.Outlined.DriveFileMove) { expanded = false; onMove() }
             CategoryMenuItem("移入回收站", Icons.Outlined.DeleteOutline, destructive = true) { expanded = false; onMoveToTrash() }
         }
@@ -526,7 +526,7 @@ private fun CategoryQuickActions(
         CategoryActionDivider()
         CategoryQuickAction("定位", Icons.Outlined.FolderOpen, onLocate, enabled, Modifier.weight(1f))
         CategoryActionDivider()
-        CategoryQuickAction("分类", Icons.Outlined.Label, onCategorize, enabled, Modifier.weight(1f))
+        CategoryQuickAction("分类", Icons.AutoMirrored.Outlined.Label, onCategorize, enabled, Modifier.weight(1f))
         CategoryActionDivider()
         CategoryQuickAction("移动", Icons.AutoMirrored.Outlined.DriveFileMove, onMove, enabled, Modifier.weight(1f))
     }
@@ -570,14 +570,14 @@ private fun CategoryBulkActionBar(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 1.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CategoryBulkAction("分类", Icons.Outlined.Label, onCategorize, enabled, Modifier.weight(1f))
+            CategoryBulkAction("分类", Icons.AutoMirrored.Outlined.Label, onCategorize, enabled, Modifier.weight(1f))
             CategoryBulkAction("移动", Icons.AutoMirrored.Outlined.DriveFileMove, onMove, enabled, Modifier.weight(1f))
             CategoryBulkAction("分享", Icons.Outlined.Share, onShare, enabled, Modifier.weight(1f))
             CategoryBulkAction("收藏", Icons.Outlined.StarBorder, onFavorite, enabled, Modifier.weight(1f))
@@ -626,6 +626,7 @@ private fun relevanceScore(file: IndexedFile): Int {
     return (if (file.isFavorite) 2 else 0) + (if (recent) 1 else 0)
 }
 
+@Composable
 private fun relevanceStyle(file: IndexedFile): Triple<String, Color, Color> = when {
     file.isFavorite -> Triple("高度相关", FileManagerColors.RelevanceGreen, FileManagerColors.RelevanceGreenSoft)
     System.currentTimeMillis() - file.modifiedAtMillis <= SEVEN_DAYS_MILLIS ->

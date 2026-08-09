@@ -17,12 +17,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,21 +42,27 @@ internal fun BottomNavigationBar(
     inboxBadgeCount: Int,
     onNavigate: (AppDestination) -> Unit,
 ) {
+    val fontScale = LocalDensity.current.fontScale
+    val navigationHeight = when {
+        fontScale >= 1.8f -> 88.dp
+        fontScale >= 1.3f -> 76.dp
+        else -> 64.dp
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
+            .background(MaterialTheme.colorScheme.surface)
+            .navigationBarsPadding(),
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = Color.White.copy(alpha = .98f),
+                .height(navigationHeight),
+            shape = RoundedCornerShape(0.dp),
+            color = MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp,
-            shadowElevation = 1.dp,
-            border = BorderStroke(1.dp, FileManagerColors.NavigationDivider.copy(alpha = .55f)),
+            shadowElevation = 0.dp,
+            border = BorderStroke(1.dp, FileManagerColors.NavigationDivider),
         ) {
             Row(
                 modifier = Modifier
@@ -79,10 +92,20 @@ private fun FloatingNavigationItem(
     modifier: Modifier = Modifier,
 ) {
     val contentColor = if (selected) FileManagerColors.Blue else FileManagerColors.NavigationInactive
+    val itemDescription = buildString {
+        append(destination.label)
+        if (badgeCount > 0) append("，$badgeCount 个待处理文件")
+    }
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxHeight(),
-        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .fillMaxHeight()
+            .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                this.selected = selected
+                contentDescription = itemDescription
+            },
+        shape = RoundedCornerShape(0.dp),
         color = Color.Transparent,
         contentColor = contentColor,
     ) {
@@ -104,7 +127,7 @@ private fun FloatingNavigationItem(
             ) {
                 Icon(
                     imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
-                    contentDescription = if (badgeCount > 0) "${destination.label}，$badgeCount 个待处理文件" else destination.label,
+                    contentDescription = null,
                     modifier = Modifier.size(if (selected) 22.dp else 21.dp),
                     tint = contentColor,
                 )
@@ -121,7 +144,7 @@ private fun FloatingNavigationItem(
                     ) {
                         Text(
                             text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onError,
                             fontSize = 8.sp,
                             lineHeight = 9.sp,
                             fontWeight = FontWeight.Bold,

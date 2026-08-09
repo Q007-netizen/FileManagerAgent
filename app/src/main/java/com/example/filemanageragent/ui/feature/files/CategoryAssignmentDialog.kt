@@ -11,7 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -33,6 +33,7 @@ internal fun CategoryAssignmentDialog(
     selectedFileIds: Set<Long>,
     onMembershipChanged: (CustomFileCategory, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    membershipChangesEnabled: Boolean = true,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -51,6 +52,7 @@ internal fun CategoryAssignmentDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(
+                                    enabled = membershipChangesEnabled,
                                     onClickLabel = if (allAssigned) "从${category.name}移除" else "添加到${category.name}",
                                     onClick = { onMembershipChanged(category, !allAssigned) },
                                 )
@@ -62,7 +64,7 @@ internal fun CategoryAssignmentDialog(
                                 color = FileManagerColors.CyanSoft,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Label,
+                                    imageVector = Icons.AutoMirrored.Outlined.Label,
                                     contentDescription = null,
                                     modifier = Modifier.padding(8.dp).size(20.dp),
                                     tint = FileManagerColors.Cyan,
@@ -88,6 +90,7 @@ internal fun CategoryAssignmentDialog(
                             }
                             Checkbox(
                                 checked = allAssigned,
+                                enabled = membershipChangesEnabled,
                                 onCheckedChange = { onMembershipChanged(category, it) },
                             )
                         }

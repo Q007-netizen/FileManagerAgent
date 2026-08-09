@@ -1,7 +1,6 @@
 package com.example.filemanageragent.ui.feature.profile
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -11,6 +10,7 @@ import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.runtime.Composable
 import com.example.filemanageragent.data.preferences.AppFontScale
 import com.example.filemanageragent.data.preferences.FileSortOrder
 import com.example.filemanageragent.data.preferences.TrashRetentionPeriod
@@ -21,6 +21,7 @@ import com.example.filemanageragent.domain.model.AgentTone
 import com.example.filemanageragent.ui.feature.files.formatFileSize
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
+@Composable
 internal fun commonProfileSettings(
     apiKeyConfigured: Boolean,
     allFilesGranted: Boolean,
@@ -49,9 +50,9 @@ internal fun commonProfileSettings(
     ProfileSettingItem(
         title = "Agent 回复语气",
         description = "选择预设风格，或填写自定义表达方式",
-        icon = Icons.Outlined.AutoAwesome,
-        accent = FileManagerColors.Purple,
-        container = FileManagerColors.PurpleSoft,
+        icon = Icons.Outlined.TextFields,
+        accent = FileManagerColors.TextBody,
+        container = FileManagerColors.SurfaceVariant,
         value = agentTone.label,
         onClick = onAgentTone,
     ),
@@ -117,6 +118,7 @@ internal fun commonProfileSettings(
     ),
 )
 
+@Composable
 internal fun moreProfileSettings(
     versionName: String,
     cacheBytes: Long,
@@ -155,7 +157,7 @@ internal fun moreProfileSettings(
     ProfileSettingItem(
         title = "关于 FileMate",
         description = "版本信息和隐私说明",
-        icon = Icons.Outlined.AutoAwesome,
+        icon = Icons.Outlined.Info,
         accent = FileManagerColors.Blue,
         container = FileManagerColors.BlueSoft,
         brandMark = true,

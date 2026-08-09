@@ -37,10 +37,10 @@ internal fun QuickActionsSection(
     onOpenTrash: () -> Unit,
 ) {
     val actions = listOf(
-        QuickAction("最近文件", Icons.Outlined.Schedule, FileManagerColors.Blue, FileManagerColors.QuickBlueSoft, onOpenRecent),
-        QuickAction("下载收件箱", Icons.Outlined.Download, FileManagerColors.Mint, FileManagerColors.MintSoft, onOpenInbox),
-        QuickAction("收藏", Icons.Outlined.StarOutline, FileManagerColors.Amber, FileManagerColors.AmberSoft, onOpenFavorites),
-        QuickAction("回收站", Icons.Outlined.DeleteOutline, FileManagerColors.Purple, FileManagerColors.PurpleSoft, onOpenTrash),
+        QuickAction("最近文件", Icons.Outlined.Schedule, FileManagerColors.Blue, FileManagerColors.SurfaceVariant, onOpenRecent),
+        QuickAction("下载收件箱", Icons.Outlined.Download, FileManagerColors.Mint, FileManagerColors.SurfaceVariant, onOpenInbox),
+        QuickAction("收藏", Icons.Outlined.StarOutline, FileManagerColors.Amber, FileManagerColors.SurfaceVariant, onOpenFavorites),
+        QuickAction("回收站", Icons.Outlined.DeleteOutline, FileManagerColors.TextBody, FileManagerColors.SurfaceVariant, onOpenTrash),
     )
     Column(modifier = Modifier.padding(horizontal = HomeDimens.ScreenPadding)) {
         Text(
@@ -66,7 +66,7 @@ internal fun QuickActionsSection(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .background(action.container, RoundedCornerShape(13.dp)),
+                            .background(action.container, RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(

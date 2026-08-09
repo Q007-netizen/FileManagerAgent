@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
 import androidx.room.withTransaction
@@ -549,7 +550,11 @@ class LocalFileRepository(
             val file = requireNotNull(fileDao.findById(fileId)) { "文件不存在" }
             val parentUri = requireNotNull(file.parentUri) { "无法确定文件原目录" }
             val trashDirectory = File(context.filesDir, "safe-trash").apply { mkdirs() }
-            require(trashDirectory.usableSpace > file.sizeBytes + 10L * 1024 * 1024) { "应用存储空间不足，无法创建安全副本" }
+            ensureAllocatableSpace(
+                directory = trashDirectory,
+                requiredBytes = file.sizeBytes + TRASH_SPACE_BUFFER_BYTES,
+                errorMessage = "应用存储空间不足，无法创建安全副本",
+            )
             val backup = File(trashDirectory, UUID.randomUUID().toString())
             try {
                 context.contentResolver.openInputStream(Uri.parse(file.uri)).use { input ->
@@ -797,9 +802,11 @@ class LocalFileRepository(
         runCatching {
             val file = requireNotNull(fileDao.findById(fileId)) { "压缩包不存在" }
             require(file.sizeBytes <= 2L * 1024 * 1024 * 1024) { "压缩包超过 2 GB，暂不提供内置预览" }
-            require(context.cacheDir.usableSpace > file.sizeBytes + 20L * 1024 * 1024) {
-                "缓存空间不足，无法预览该压缩包"
-            }
+            ensureAllocatableSpace(
+                directory = context.cacheDir,
+                requiredBytes = file.sizeBytes + ZIP_PREVIEW_SPACE_BUFFER_BYTES,
+                errorMessage = "缓存空间不足，无法预览该压缩包",
+            )
             val temporary = File.createTempFile("zip-preview-", ".zip", context.cacheDir)
             try {
                 context.contentResolver.openInputStream(Uri.parse(file.uri)).use { rawInput ->
@@ -813,6 +820,31 @@ class LocalFileRepository(
                 temporary.delete()
             }
         }
+    }
+
+    private fun ensureAllocatableSpace(
+        directory: File,
+        requiredBytes: Long,
+        errorMessage: String,
+    ) {
+        val storageManager = context.getSystemService(StorageManager::class.java)
+        val storageUuid = runCatching { storageManager.getUuidForPath(directory) }.getOrNull()
+        if (storageUuid == null) {
+            require(
+                hasRequiredStorageCapacity(requiredBytes, null, directory.usableSpace),
+            ) { errorMessage }
+            return
+        }
+
+        val allocatableBytes = runCatching {
+            storageManager.getAllocatableBytes(storageUuid)
+        }.getOrNull()
+        require(
+            hasRequiredStorageCapacity(requiredBytes, allocatableBytes, directory.usableSpace),
+        ) { errorMessage }
+
+        runCatching { storageManager.allocateBytes(storageUuid, requiredBytes) }
+            .getOrElse { throw IllegalStateException(errorMessage, it) }
     }
 
     private fun readZipDirectory(archive: File): ZipDirectoryRead {
@@ -1030,6 +1062,8 @@ class LocalFileRepository(
         private const val ACTIVITY_QUERY_LIMIT = 500
         private const val MAX_SQL_IN_ARGUMENTS = 900
         private const val MAX_ZIP_PREVIEW_ENTRIES = 5_000
+        private const val TRASH_SPACE_BUFFER_BYTES = 10L * 1024 * 1024
+        private const val ZIP_PREVIEW_SPACE_BUFFER_BYTES = 20L * 1024 * 1024
         private val ZIP_MOJIBAKE_MARKERS = setOf('Ã', 'Â', 'Ð', 'Ñ', 'Ø', 'Þ')
 
         fun takeDirectoryPermission(contentResolver: ContentResolver, uri: Uri, flags: Int) {
@@ -1044,6 +1078,16 @@ class LocalFileRepository(
             else -> "$bytes B"
         }
     }
+}
+
+internal fun hasRequiredStorageCapacity(
+    requiredBytes: Long,
+    allocatableBytes: Long?,
+    usableBytes: Long,
+): Boolean {
+    if (requiredBytes <= 0L) return true
+    val availableBytes = allocatableBytes?.takeIf { it >= 0L } ?: usableBytes.coerceAtLeast(0L)
+    return availableBytes >= requiredBytes
 }
 
 private fun FileActivity.activitySource(): ActivityQuerySource {

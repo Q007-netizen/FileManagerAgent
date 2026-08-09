@@ -41,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -92,7 +91,7 @@ internal fun TrashTopBar(onOpenSettings: () -> Unit) {
                 onClick = onOpenSettings,
                 modifier = Modifier.size(40.dp),
                 shape = RoundedCornerShape(10.dp),
-                color = Color.White,
+                color = FileManagerColors.Surface,
                 border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .55f)),
                 shadowElevation = 0.dp,
             ) {
@@ -125,12 +124,7 @@ internal fun TrashSummaryCard(
         modifier = modifier
             .fillMaxWidth()
             .height(158.dp)
-            .background(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color.White, FileManagerColors.TrashSummaryEnd),
-                ),
-                shape = shape,
-            )
+            .background(FileManagerColors.Surface, shape)
             .border(1.dp, FileManagerColors.TrashSummaryBorder.copy(alpha = .65f), shape)
             .padding(horizontal = 17.dp, vertical = 17.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -138,13 +132,13 @@ internal fun TrashSummaryCard(
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .background(FileManagerColors.PurpleSoft, RoundedCornerShape(16.dp)),
+                .background(FileManagerColors.SurfaceVariant, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Outlined.DeleteOutline,
                 contentDescription = null,
-                tint = FileManagerColors.Purple,
+                tint = FileManagerColors.TextBody,
                 modifier = Modifier.size(38.dp),
             )
         }
@@ -415,6 +409,7 @@ internal fun trashCountdownText(days: Int): String = when {
     else -> "$days 天后删除"
 }
 
+@Composable
 internal fun trashCountdownColor(days: Int): Color = when {
     days == Int.MAX_VALUE -> FileManagerColors.Blue
     days <= 3 -> FileManagerColors.Red

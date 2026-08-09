@@ -65,7 +65,6 @@ fun FileManagerNavHost(
         composable(AppDestination.Timeline.route) {
             TimelineRoute(
                 repository = container.fileRepository,
-                onBack = navController::navigateUp,
                 onOpenDetails = { navController.navigate(DetailRoutes.fileDetail(it)) },
                 onPreviewFile = { navController.navigate(DetailRoutes.filePreview(it)) },
                 onPreviewZip = { navController.navigate(DetailRoutes.zipPreview(it)) },
@@ -75,7 +74,6 @@ fun FileManagerNavHost(
         composable(AppDestination.Inbox.route) {
             InboxScreen(
                 repository = container.fileRepository,
-                onBack = navController::navigateUp,
                 onOpenDetails = { navController.navigate(DetailRoutes.fileDetail(it)) },
                 onPreviewFile = { navController.navigate(DetailRoutes.filePreview(it)) },
                 onPreviewZip = { navController.navigate(DetailRoutes.zipPreview(it)) },
@@ -101,7 +99,18 @@ fun FileManagerNavHost(
                 onOpenSuggestions = { navController.navigate(AppDestination.Inbox.route) },
             )
         }
-        composable(DetailRoutes.Agent) {
+        composable(
+            route = DetailRoutes.AgentPattern,
+            arguments = listOf(
+                navArgument("fileId") {
+                    type = NavType.LongType
+                    defaultValue = -1L
+                },
+            ),
+        ) { entry ->
+            val initialAttachmentFileId = entry.arguments
+                ?.getLong("fileId")
+                ?.takeIf { it >= 0L }
             AgentScreen(
                 fileRepository = container.fileRepository,
                 authRepository = container.authRepository,
@@ -113,6 +122,7 @@ fun FileManagerNavHost(
                 preferencesStore = container.preferencesStore,
                 cloudIndexSyncRepository = container.cloudIndexSyncRepository,
                 agentPlanExecutionRepository = container.agentPlanExecutionRepository,
+                initialAttachmentFileId = initialAttachmentFileId,
                 onBack = navController::navigateUp,
                 onOpenApiKey = { navController.navigate(DetailRoutes.ApiKey) },
                 onOpenDetails = { navController.navigate(DetailRoutes.fileDetail(it)) },
@@ -223,6 +233,7 @@ fun FileManagerNavHost(
                 fileId = fileId,
                 repository = container.fileRepository,
                 onBack = navController::navigateUp,
+                onSendToAgent = { navController.navigate(DetailRoutes.agentWithFile(it)) },
             )
         }
         composable(

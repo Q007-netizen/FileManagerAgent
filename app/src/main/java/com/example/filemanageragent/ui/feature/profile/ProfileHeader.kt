@@ -76,7 +76,7 @@ internal fun MyTopHeader(
         Surface(
             modifier = Modifier.size(40.dp),
             shape = RoundedCornerShape(10.dp),
-            color = Color.White,
+            color = FileManagerColors.Surface,
             border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .6f)),
             shadowElevation = 0.dp,
         ) {
@@ -103,7 +103,7 @@ internal fun ProfileSummaryCard(
         onClick = onAccountAction,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .6f)),
         shadowElevation = 0.dp,
     ) {
@@ -185,7 +185,7 @@ internal fun StorageSummaryCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .6f)),
         shadowElevation = 0.dp,
     ) {

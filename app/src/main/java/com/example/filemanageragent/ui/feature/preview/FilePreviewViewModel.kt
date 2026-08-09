@@ -19,7 +19,10 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +56,7 @@ class FilePreviewViewModel(
     private val fileId: Long,
 ) : ViewModel() {
     private val appContext = context.applicationContext
+    private val bitmapBudget = PreviewBitmapBudget.forDevice(appContext)
     private val mutableState = MutableStateFlow(FilePreviewUiState())
     val uiState: StateFlow<FilePreviewUiState> = mutableState.asStateFlow()
 
@@ -60,6 +64,7 @@ class FilePreviewViewModel(
     private var pdfDescriptor: ParcelFileDescriptor? = null
     private var pdfRenderer: PdfRenderer? = null
     private var pdfTemporaryFile: File? = null
+    private var pdfPageJob: Job? = null
     private var openedRecorded = false
 
     init {
@@ -75,6 +80,8 @@ class FilePreviewViewModel(
     }
 
     private suspend fun loadPreview() {
+        pdfPageJob?.cancelAndJoin()
+        pdfPageJob = null
         closePdf()
         mutableState.value = FilePreviewUiState(isLoading = true)
         val file = repository.observeFile(fileId).first()
@@ -106,15 +113,16 @@ class FilePreviewViewModel(
         }.onFailure { error ->
             mutableState.value = mutableState.value.copy(
                 isLoading = false,
-                error = error.message ?: "无法预览文件",
+                error = error.toPreviewErrorMessage("无法预览文件"),
             )
         }
     }
 
-    private fun showPdfPage(index: Int) {
+    fun showPdfPage(index: Int) {
         val pageCount = mutableState.value.pdfPageCount
         if (index !in 0 until pageCount || index == mutableState.value.pdfPageIndex) return
-        viewModelScope.launch {
+        pdfPageJob?.cancel()
+        pdfPageJob = viewModelScope.launch {
             mutableState.update { it.copy(isLoading = true, error = null) }
             runCatching {
                 val bitmap = withContext(Dispatchers.IO) {
@@ -126,8 +134,9 @@ class FilePreviewViewModel(
                     it.copy(bitmap = bitmap, pdfPageIndex = index, isLoading = false)
                 }
             }.onFailure { error ->
+                if (error is CancellationException) return@onFailure
                 mutableState.update {
-                    it.copy(isLoading = false, error = error.message ?: "无法渲染 PDF 页面")
+                    it.copy(isLoading = false, error = error.toPreviewErrorMessage("无法渲染 PDF 页面"))
                 }
             }
         }
@@ -157,16 +166,21 @@ class FilePreviewViewModel(
             ImageDecoder.createSource(appContext.contentResolver, uri)
         }
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            val width = info.size.width.coerceAtLeast(1)
-            val height = info.size.height.coerceAtLeast(1)
-            val scale = minOf(1f, MAX_IMAGE_DIMENSION / maxOf(width, height).toFloat())
-            if (scale < 1f) {
-                decoder.setTargetSize(
-                    (width * scale).toInt().coerceAtLeast(1),
-                    (height * scale).toInt().coerceAtLeast(1),
-                )
+            val targetSize = calculatePreviewTargetSize(
+                sourceWidth = info.size.width,
+                sourceHeight = info.size.height,
+                maxWidth = bitmapBudget.maxImageDimension,
+                maxHeight = bitmapBudget.maxImageDimension,
+                maxPixels = bitmapBudget.maxPixels,
+                allowUpscale = false,
+            )
+            if (targetSize.width != info.size.width || targetSize.height != info.size.height) {
+                decoder.setTargetSize(targetSize.width, targetSize.height)
             }
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)
+            if (bitmapBudget.isLowRamDevice) {
+                decoder.setMemorySizePolicy(ImageDecoder.MEMORY_POLICY_LOW_RAM)
+            }
         }
     }
 
@@ -256,14 +270,17 @@ class FilePreviewViewModel(
         try {
             val width = page.width.coerceAtLeast(1)
             val height = page.height.coerceAtLeast(1)
-            val scale = minOf(
-                2f,
-                MAX_PDF_WIDTH / width.toFloat(),
-                MAX_PDF_HEIGHT / height.toFloat(),
+            val targetSize = calculatePreviewTargetSize(
+                sourceWidth = width,
+                sourceHeight = height,
+                maxWidth = bitmapBudget.maxPdfWidth,
+                maxHeight = bitmapBudget.maxPdfHeight,
+                maxPixels = bitmapBudget.maxPixels,
+                allowUpscale = true,
             )
             val bitmap = Bitmap.createBitmap(
-                (width * scale).toInt().coerceAtLeast(1),
-                (height * scale).toInt().coerceAtLeast(1),
+                targetSize.width,
+                targetSize.height,
                 Bitmap.Config.ARGB_8888,
             )
             bitmap.eraseColor(android.graphics.Color.WHITE)
@@ -306,6 +323,13 @@ class FilePreviewViewModel(
         return output.toByteArray()
     }
 
+    private fun Throwable.toPreviewErrorMessage(fallback: String): String =
+        if (this is OutOfMemoryError) {
+            "设备可用内存不足，已停止生成预览。请关闭其他应用后重试"
+        } else {
+            message?.takeIf(String::isNotBlank) ?: fallback
+        }
+
     private fun closePdf() {
         runCatching { pdfRenderer?.close() }
         runCatching { pdfDescriptor?.close() }
@@ -332,9 +356,6 @@ class FilePreviewViewModel(
         }
 
         private const val MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
-        private const val MAX_IMAGE_DIMENSION = 2_048f
-        private const val MAX_PDF_WIDTH = 1_800f
-        private const val MAX_PDF_HEIGHT = 2_600f
         private const val MAX_PDF_COPY_BYTES = 200L * 1024 * 1024
     }
 }

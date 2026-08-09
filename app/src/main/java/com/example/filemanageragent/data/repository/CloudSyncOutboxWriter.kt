@@ -2,6 +2,7 @@ package com.example.filemanageragent.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import androidx.room.withTransaction
 import com.example.filemanageragent.data.local.FileManagerDatabase
 import com.example.filemanageragent.data.local.dao.FileDao
@@ -401,15 +402,10 @@ class CloudSyncOutboxWriter(
 
     private fun sanitizedActivityDetail(activity: FileActivityEntity): String {
         val detail = activity.detail.trim()
-        val lowercase = detail.lowercase()
-        val containsPath = listOf(
-            "content://",
-            "file://",
-            "/storage/",
-            "/sdcard/",
-            "android/data/",
-            ":\\",
-        ).any(lowercase::contains)
+        val containsPath = containsSensitiveLocalPath(
+            detail = detail,
+            externalStorageRoot = Environment.getExternalStorageDirectory().absolutePath,
+        )
         return if (containsPath) {
             "本地${activity.action}操作"
         } else {
@@ -454,4 +450,26 @@ class CloudSyncOutboxWriter(
         val ownerKey: String,
         val state: com.example.filemanageragent.data.local.entity.SyncStateEntity,
     )
+}
+
+internal fun containsSensitiveLocalPath(
+    detail: String,
+    externalStorageRoot: String,
+): Boolean {
+    val lowercase = detail.lowercase()
+    val normalizedExternalRoot = externalStorageRoot
+        .trim()
+        .replace('\\', '/')
+        .trimEnd('/')
+        .lowercase()
+    val legacySdCardRoot = listOf("", "sdcard", "").joinToString("/")
+    return buildList {
+        add("content://")
+        add("file://")
+        add("/storage/")
+        add(legacySdCardRoot)
+        add("android/data/")
+        add(":\\")
+        if (normalizedExternalRoot.isNotEmpty()) add("$normalizedExternalRoot/")
+    }.any(lowercase::contains)
 }

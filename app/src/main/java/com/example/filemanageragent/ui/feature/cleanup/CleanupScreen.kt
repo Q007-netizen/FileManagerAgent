@@ -1,6 +1,5 @@
 package com.example.filemanageragent.ui.feature.cleanup
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,6 +30,7 @@ import com.example.filemanageragent.ui.feature.files.openFile
 import com.example.filemanageragent.ui.feature.files.shareFile
 import com.example.filemanageragent.ui.feature.preview.FilePreviewKind
 import com.example.filemanageragent.ui.feature.preview.filePreviewKind
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
 @Composable
@@ -44,6 +44,7 @@ fun CleanupScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     val reclaimableBytes = state.duplicates.sumOf { it.reclaimableBytes }
     val duplicateFileCount = state.duplicates.sumOf { it.files.size }
     val largeFileBytes = state.largeFiles.sumOf { it.sizeBytes }
@@ -60,14 +61,14 @@ fun CleanupScreen(
             FilePreviewKind.EXTERNAL -> {
                 openFile(context, file)
                     .onSuccess { viewModel.recordOpened(file.id) }
-                    .onFailure { Toast.makeText(context, "无法打开文件", Toast.LENGTH_SHORT).show() }
+                    .onFailure { snackbar.show(it.message ?: "无法打开文件") }
             }
             else -> onPreviewFile(file.id)
         }
     }
     val shareFileAction: (IndexedFile) -> Unit = { file ->
         shareFile(context, file).onFailure {
-            Toast.makeText(context, "无法分享文件", Toast.LENGTH_SHORT).show()
+            snackbar.show(it.message ?: "无法分享文件")
         }
     }
 

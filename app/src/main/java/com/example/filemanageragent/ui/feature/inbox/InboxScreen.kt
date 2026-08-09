@@ -1,7 +1,6 @@
 package com.example.filemanageragent.ui.feature.inbox
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,6 +28,7 @@ import com.example.filemanageragent.data.repository.LocalFileRepository
 import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.ui.feature.files.openFile
 import com.example.filemanageragent.ui.feature.files.shareFile
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.feature.preview.FilePreviewKind
 import com.example.filemanageragent.ui.feature.preview.filePreviewKind
 import com.example.filemanageragent.ui.theme.FileManagerColors
@@ -39,7 +39,6 @@ import java.time.ZoneId
 @Composable
 fun InboxScreen(
     repository: FileRepository,
-    onBack: () -> Unit,
     onOpenDetails: (Long) -> Unit,
     onPreviewFile: (Long) -> Unit,
     onPreviewZip: (Long) -> Unit,
@@ -47,6 +46,7 @@ fun InboxScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     var selectedScope by remember { mutableStateOf(InboxScope.PENDING) }
     var moveTargetId by remember { mutableStateOf<Long?>(null) }
     var trashTarget by remember { mutableStateOf<IndexedFile?>(null) }
@@ -56,9 +56,9 @@ fun InboxScreen(
         when (filePreviewKind(file)) {
             FilePreviewKind.ZIP -> onPreviewZip(file.id)
             FilePreviewKind.EXTERNAL -> {
-                openFile(context, file)
-                    .onSuccess { viewModel.recordOpened(file.id) }
-                    .onFailure { Toast.makeText(context, it.message ?: "没有可打开该文件的应用", Toast.LENGTH_SHORT).show() }
+                    openFile(context, file)
+                        .onSuccess { viewModel.recordOpened(file.id) }
+                        .onFailure { snackbar.show(it.message ?: "没有可打开该文件的应用") }
             }
             else -> onPreviewFile(file.id)
         }
@@ -90,14 +90,14 @@ fun InboxScreen(
                 )
                 viewModel.move(fileId, uri.toString())
             }.onFailure {
-                Toast.makeText(context, it.message ?: "无法获得目录权限", Toast.LENGTH_SHORT).show()
+                snackbar.show(it.message ?: "无法获得目录权限")
             }
         }
     }
 
     LaunchedEffect(state.message) {
         state.message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            snackbar.show(it)
             viewModel.clearMessage()
         }
     }
@@ -110,7 +110,6 @@ fun InboxScreen(
         InboxTopBar(
             selectedScope = selectedScope,
             onSelectScope = { selectedScope = it },
-            onBack = onBack,
         )
         Box(modifier = Modifier.weight(1f)) {
             InboxFileList(
@@ -128,12 +127,12 @@ fun InboxScreen(
                 },
                 onToggleFavorite = { viewModel.toggleFavorite(it.id) },
                 onLater = {
-                    Toast.makeText(context, "已保留在收件箱，可稍后继续处理", Toast.LENGTH_SHORT).show()
+                    snackbar.show("已保留在收件箱，可稍后继续处理")
                 },
                 onDetails = { onOpenDetails(it.id) },
                 onShare = { file ->
                     shareFile(context, file).onFailure {
-                        Toast.makeText(context, it.message ?: "无法分享文件", Toast.LENGTH_SHORT).show()
+                        snackbar.show(it.message ?: "无法分享文件")
                     }
                 },
                 onMarkProcessed = { viewModel.markProcessed(it.id) },

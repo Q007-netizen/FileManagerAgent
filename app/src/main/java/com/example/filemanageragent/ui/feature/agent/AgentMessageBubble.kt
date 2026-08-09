@@ -162,7 +162,7 @@ private fun AgentAvatar() {
     FileMateAppIcon(
         modifier = Modifier.size(34.dp),
         cornerRadius = 10.dp,
-        contentDescription = "FileMate AI",
+                contentDescription = "FileMate Agent",
     )
 }
 

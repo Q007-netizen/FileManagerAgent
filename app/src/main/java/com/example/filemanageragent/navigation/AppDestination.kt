@@ -32,6 +32,7 @@ sealed class AppDestination(
 
 object DetailRoutes {
     const val Agent = "agent"
+    const val AgentPattern = "agent?fileId={fileId}"
     const val Recent = "recent"
     const val Favorites = "favorites"
     const val Suggestions = "suggestions"
@@ -66,6 +67,7 @@ object DetailRoutes {
     fun folderLocation(fileId: Long) = "folder/$fileId"
     fun zipPreview(fileId: Long) = "zip/$fileId"
     fun filePreview(fileId: Long) = "preview/$fileId"
+    fun agentWithFile(fileId: Long) = "agent?fileId=$fileId"
     fun customFileCategory(categoryId: String) = "custom-category/$categoryId"
     fun fileCategory(category: String): String =
         fileCategoryPages.firstOrNull { it.category == category }?.route

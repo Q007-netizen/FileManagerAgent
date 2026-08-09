@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Description
@@ -95,7 +94,7 @@ internal fun CleanupSectionSwitcher(
             .fillMaxWidth()
             .height(46.dp),
         shape = RoundedCornerShape(12.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .55f)),
         shadowElevation = 0.dp,
     ) {
@@ -185,7 +184,7 @@ internal fun CleanupSummaryCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .6f)),
         shadowElevation = 0.dp,
     ) {
@@ -198,7 +197,7 @@ internal fun CleanupSummaryCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = Icons.Outlined.CleaningServices,
                         contentDescription = null,
                         tint = FileManagerColors.Blue,
                         modifier = Modifier.size(23.dp),
@@ -311,7 +310,7 @@ internal fun DuplicateScanCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .6f)),
         shadowElevation = 0.dp,
     ) {

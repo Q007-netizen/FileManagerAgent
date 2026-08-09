@@ -1,7 +1,6 @@
 package com.example.filemanageragent.ui.feature.files
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -39,6 +38,7 @@ import com.example.filemanageragent.data.repository.FileRepository
 import com.example.filemanageragent.data.repository.LocalFileRepository
 import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.ui.feature.common.EmptyState
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.feature.preview.FilePreviewKind
 import com.example.filemanageragent.ui.feature.preview.filePreviewKind
 
@@ -69,6 +69,7 @@ fun FileCollectionScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val preferences by preferencesStore.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     var selectedCategory by rememberSaveable(initialCategory) { mutableStateOf(initialCategory) }
     val categories = remember(state.files) { availableFileCategories(state.files).map { it.first } }
     val visibleFiles = remember(state.files, selectedCategory, customCategory) {
@@ -91,7 +92,7 @@ fun FileCollectionScreen(
             FilePreviewKind.EXTERNAL -> {
                 openFile(context, file)
                     .onSuccess { viewModel.recordOpened(file.id) }
-                    .onFailure { Toast.makeText(context, "无法打开文件", Toast.LENGTH_SHORT).show() }
+                    .onFailure { snackbar.show(it.message ?: "无法打开文件") }
             }
             else -> onPreviewFile(file.id)
         }
@@ -105,7 +106,7 @@ fun FileCollectionScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                 )
                 viewModel.move(pendingMoveIds, uri.toString())
-            }.onFailure { Toast.makeText(context, it.message ?: "无法获得目录权限", Toast.LENGTH_SHORT).show() }
+            }.onFailure { snackbar.show(it.message ?: "无法获得目录权限") }
         }
         pendingMoveIds = emptyList()
     }
@@ -117,7 +118,7 @@ fun FileCollectionScreen(
     }
     LaunchedEffect(state.message) {
         state.message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            snackbar.show(it)
             viewModel.clearMessage()
         }
     }
@@ -151,12 +152,12 @@ fun FileCollectionScreen(
             onLocate = { file -> onLocateFile(file.id) },
             onShare = { file ->
                 shareFile(context, file).onFailure {
-                    Toast.makeText(context, "无法分享文件", Toast.LENGTH_SHORT).show()
+                    snackbar.show(it.message ?: "无法分享文件")
                 }
             },
             onShareMultiple = { files ->
                 shareFiles(context, files).onFailure {
-                    Toast.makeText(context, "无法分享所选文件", Toast.LENGTH_SHORT).show()
+                    snackbar.show(it.message ?: "无法分享所选文件")
                 }
             },
             onToggleFavorite = { fileId -> viewModel.toggleFavorite(fileId) },
@@ -171,7 +172,7 @@ fun FileCollectionScreen(
             },
             onCategorize = { fileIds ->
                 if (preferences.customFileCategories.isEmpty()) {
-                    Toast.makeText(context, "请先在首页新建虚拟分类", Toast.LENGTH_SHORT).show()
+                    snackbar.show("请先在首页新建虚拟分类")
                 } else {
                     pendingCategoryIds = fileIds.toSet()
                     showCategoryAssignment = true
@@ -237,7 +238,11 @@ fun FileCollectionScreen(
                         FileListItem(
                             file = file,
                             onOpen = { openFromApp(file) },
-                            onShare = { shareFile(context, file) },
+                            onShare = {
+                                shareFile(context, file).onFailure {
+                                    snackbar.show(it.message ?: "无法分享文件")
+                                }
+                            },
                             onToggleFavorite = { viewModel.toggleFavorite(file.id) },
                             onDetails = { onOpenDetails(file.id) },
                         )

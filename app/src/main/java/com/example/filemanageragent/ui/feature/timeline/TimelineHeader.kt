@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -46,7 +45,6 @@ import com.example.filemanageragent.ui.theme.FileManagerColors
 @Composable
 internal fun TimelineTopBar(
     hasActiveFilters: Boolean,
-    onBack: () -> Unit,
     onOpenFilters: () -> Unit,
 ) {
     CenterAlignedTopAppBar(
@@ -58,16 +56,6 @@ internal fun TimelineTopBar(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-        },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "返回",
-                    tint = FileManagerColors.TextPrimary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
         },
         actions = {
             Box {
@@ -118,7 +106,7 @@ internal fun TimelineFilterBar(
                 onClick = { onSelectFilter(filter) },
                 modifier = Modifier.height(34.dp),
                 shape = RoundedCornerShape(17.dp),
-                color = Color.White,
+                color = FileManagerColors.Surface,
                 border = BorderStroke(
                     width = if (selected) 1.5.dp else 1.dp,
                     color = if (selected) FileManagerColors.Blue else FileManagerColors.CardBorder,
@@ -152,7 +140,7 @@ internal fun TimelineFilterSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = FileManagerColors.Surface,
     ) {
         Column(
             modifier = Modifier
@@ -264,7 +252,7 @@ private fun TimelineFilterOptionRow(
                 Surface(
                     onClick = { onSelect(option) },
                     shape = RoundedCornerShape(15.dp),
-                    color = if (isSelected) FileManagerColors.BlueSoft else Color.White,
+            color = if (isSelected) FileManagerColors.BlueSoft else FileManagerColors.Surface,
                     border = BorderStroke(
                         1.dp,
                         if (isSelected) FileManagerColors.Blue.copy(alpha = .45f) else FileManagerColors.CardBorder,

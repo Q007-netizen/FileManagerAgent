@@ -182,7 +182,7 @@ private fun CleanupFileListCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .55f)),
         shadowElevation = 0.dp,
     ) {
@@ -322,7 +322,7 @@ internal fun CleanupStatusPanel(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .5f)),
         shadowElevation = 0.dp,
     ) {

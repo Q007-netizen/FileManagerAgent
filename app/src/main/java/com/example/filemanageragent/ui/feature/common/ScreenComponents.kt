@@ -43,10 +43,10 @@ fun EmptyState(
             Icons.Outlined.FolderOff,
             contentDescription = null,
             modifier = Modifier
-                .size(64.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(20.dp))
-                .padding(16.dp),
-            tint = MaterialTheme.colorScheme.primary,
+                .size(52.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                .padding(13.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         Text(

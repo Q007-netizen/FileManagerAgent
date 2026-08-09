@@ -1,7 +1,5 @@
 package com.example.filemanageragent.ui.feature.preview
 
-import android.widget.Toast
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +20,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Refresh
@@ -38,11 +37,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +55,7 @@ import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.ui.feature.files.FileTypeBadge
 import com.example.filemanageragent.ui.feature.files.formatFileSize
 import com.example.filemanageragent.ui.feature.files.openFile
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,8 +64,10 @@ fun FilePreviewScreen(
     fileId: Long,
     repository: FileRepository,
     onBack: () -> Unit,
+    onSendToAgent: (Long) -> Unit,
 ) {
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     val previewViewModel: FilePreviewViewModel = viewModel(
         key = "preview-$fileId",
         factory = FilePreviewViewModel.factory(context, repository, fileId),
@@ -102,7 +104,7 @@ fun FilePreviewScreen(
                     IconButton(
                         onClick = {
                             openFile(context, file).onFailure {
-                                Toast.makeText(context, it.message ?: "没有可打开该文件的应用", Toast.LENGTH_SHORT).show()
+                                snackbar.show(it.message ?: "没有可打开该文件的应用")
                             }
                         },
                     ) {
@@ -118,7 +120,12 @@ fun FilePreviewScreen(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = FileManagerColors.Background),
         )
 
-        state.file?.let { file -> PreviewFileHeader(file) }
+        state.file?.let { file ->
+            PreviewFileHeader(
+                file = file,
+                onSendToAgent = { onSendToAgent(file.id) },
+            )
+        }
 
         when {
             state.error != null -> PreviewErrorState(
@@ -140,6 +147,7 @@ fun FilePreviewScreen(
                 state = state,
                 onPrevious = previewViewModel::showPreviousPdfPage,
                 onNext = previewViewModel::showNextPdfPage,
+                onPageSelected = previewViewModel::showPdfPage,
                 modifier = Modifier.weight(1f),
             )
             else -> PreviewLoadingState(modifier = Modifier.weight(1f))
@@ -148,13 +156,16 @@ fun FilePreviewScreen(
 }
 
 @Composable
-private fun PreviewFileHeader(file: IndexedFile) {
+private fun PreviewFileHeader(
+    file: IndexedFile,
+    onSendToAgent: () -> Unit,
+) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         shape = RoundedCornerShape(14.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 0.dp,
     ) {
         Row(
@@ -182,15 +193,19 @@ private fun PreviewFileHeader(file: IndexedFile) {
                     fontSize = 10.sp,
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = FileManagerColors.BlueSoft,
+            TextButton(
+                onClick = onSendToAgent,
+                shape = RoundedCornerShape(10.dp),
             ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.Send,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
                 Text(
-                    text = "App 内预览",
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    color = FileManagerColors.Blue,
-                    fontSize = 10.sp,
+                    text = "发送给 Agent",
+                    modifier = Modifier.padding(start = 5.dp),
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }
@@ -269,17 +284,12 @@ private fun ImagePreview(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(16.dp)
-            .background(Color(0xFFEFF3F8), RoundedCornerShape(14.dp)),
-        contentAlignment = Alignment.Center,
+            .padding(16.dp),
     ) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
+        ZoomablePreviewImage(
+            bitmap = bitmap,
             contentDescription = "${file.displayName} 图片预览",
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp),
-            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
@@ -289,31 +299,30 @@ private fun PdfPreview(
     state: FilePreviewUiState,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onPageSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showPageJump by rememberSaveable(state.pdfPageCount) { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                .background(Color(0xFFE9EDF3), RoundedCornerShape(14.dp)),
+                .background(FileManagerColors.SurfaceVariant, RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center,
         ) {
             state.bitmap?.let { bitmap ->
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
+                ZoomablePreviewImage(
+                    bitmap = bitmap,
                     contentDescription = "PDF 第 ${state.pdfPageIndex + 1} 页",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(8.dp),
-                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
             if (state.isLoading) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color.White.copy(alpha = .9f),
+                    color = FileManagerColors.Surface.copy(alpha = .9f),
                 ) {
                     CircularProgressIndicator(
                         modifier = Modifier.padding(16.dp).size(24.dp),
@@ -327,13 +336,13 @@ private fun PdfPreview(
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             shape = RoundedCornerShape(14.dp),
-            color = Color.White,
+            color = FileManagerColors.Surface,
             shadowElevation = 0.dp,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -345,12 +354,17 @@ private fun PdfPreview(
                     Icon(Icons.Outlined.ChevronLeft, contentDescription = null)
                     Text("上一页")
                 }
-                Text(
-                    text = "第 ${state.pdfPageIndex + 1} / ${state.pdfPageCount} 页",
-                    color = FileManagerColors.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                TextButton(
+                    onClick = { showPageJump = true },
+                    enabled = state.pdfPageCount > 1 && !state.isLoading,
+                ) {
+                    Text(
+                        text = "第 ${state.pdfPageIndex + 1} / ${state.pdfPageCount} 页",
+                        color = FileManagerColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
                 TextButton(
                     onClick = onNext,
                     enabled = state.pdfPageIndex < state.pdfPageCount - 1 && !state.isLoading,
@@ -360,6 +374,14 @@ private fun PdfPreview(
                 }
             }
         }
+    }
+    if (showPageJump) {
+        PdfPageJumpDialog(
+            currentPageIndex = state.pdfPageIndex,
+            pageCount = state.pdfPageCount,
+            onDismiss = { showPageJump = false },
+            onPageSelected = onPageSelected,
+        )
     }
 }
 

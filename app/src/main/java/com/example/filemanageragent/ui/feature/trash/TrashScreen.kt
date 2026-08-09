@@ -1,6 +1,5 @@
 package com.example.filemanageragent.ui.feature.trash
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -25,6 +23,7 @@ import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.repository.FileRepository
 import com.example.filemanageragent.domain.model.TrashItem
 import com.example.filemanageragent.ui.feature.files.formatFileSize
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
 @Composable
@@ -36,7 +35,7 @@ fun TrashScreen(
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     var selectedIds by remember { mutableStateOf(emptySet<Long>()) }
     var showSettings by remember { mutableStateOf(false) }
     var detailsTarget by remember { mutableStateOf<TrashItem?>(null) }
@@ -48,7 +47,7 @@ fun TrashScreen(
     }
     LaunchedEffect(state.message) {
         state.message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            snackbar.show(it)
             viewModel.clearMessage()
         }
     }
@@ -102,21 +101,11 @@ fun TrashScreen(
                 )
                 TrashBatchActionBar(
                     selectedCount = selectedIds.size,
-                    enabled = !state.isWorking,
-                    onRestore = {
-                        if (selectedIds.isEmpty()) {
-                            Toast.makeText(context, "请先选择文件", Toast.LENGTH_SHORT).show()
-                        } else {
-                            viewModel.restore(selectedIds)
-                        }
-                    },
+                    enabled = !state.isWorking && selectedIds.isNotEmpty(),
+                    onRestore = { viewModel.restore(selectedIds) },
                     onDelete = {
-                        if (selectedIds.isEmpty()) {
-                            Toast.makeText(context, "请先选择文件", Toast.LENGTH_SHORT).show()
-                        } else {
-                            isClearingTrash = false
-                            deleteTargets = state.items.filter { it.id in selectedIds }
-                        }
+                        isClearingTrash = false
+                        deleteTargets = state.items.filter { it.id in selectedIds }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )

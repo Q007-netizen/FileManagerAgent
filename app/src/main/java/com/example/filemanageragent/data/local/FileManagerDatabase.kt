@@ -38,7 +38,7 @@ import com.example.filemanageragent.data.local.entity.TrashEntity
         AgentPlanExecutionEntity::class,
         AgentPlanExecutionItemEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class FileManagerDatabase : RoomDatabase() {
@@ -341,6 +341,68 @@ abstract class FileManagerDatabase : RoomDatabase() {
                 )
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_agent_plan_execution_items_planId ON agent_plan_execution_items(planId)")
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_agent_plan_execution_items_fileUid ON agent_plan_execution_items(fileUid)")
+            }
+        }
+
+        /**
+         * Version 7 was distributed during development with two different Room schemas: one had
+         * the plan-execution foreign key and query indices created by MIGRATION_6_7, while a fresh
+         * v7 install created the same tables without those annotations. Rebuild the child table and
+         * create all indices idempotently so both variants converge without losing execution data.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_agent_plan_executions_stage " +
+                        "ON agent_plan_executions(stage)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_agent_plan_executions_conversationId " +
+                        "ON agent_plan_executions(conversationId)"
+                )
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_plan_execution_items_new (
+                        planId TEXT NOT NULL,
+                        itemIndex INTEGER NOT NULL,
+                        fileUid TEXT,
+                        localFileId INTEGER,
+                        state TEXT NOT NULL,
+                        success INTEGER,
+                        errorCode TEXT,
+                        message TEXT,
+                        updatedAtMillis INTEGER NOT NULL,
+                        PRIMARY KEY(planId, itemIndex),
+                        FOREIGN KEY(planId) REFERENCES agent_plan_executions(planId)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    INSERT OR REPLACE INTO agent_plan_execution_items_new (
+                        planId, itemIndex, fileUid, localFileId, state, success,
+                        errorCode, message, updatedAtMillis
+                    )
+                    SELECT
+                        planId, itemIndex, fileUid, localFileId, state, success,
+                        errorCode, message, updatedAtMillis
+                    FROM agent_plan_execution_items
+                    """.trimIndent()
+                )
+                database.execSQL("DROP TABLE agent_plan_execution_items")
+                database.execSQL(
+                    "ALTER TABLE agent_plan_execution_items_new " +
+                        "RENAME TO agent_plan_execution_items"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_agent_plan_execution_items_planId " +
+                        "ON agent_plan_execution_items(planId)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_agent_plan_execution_items_fileUid " +
+                        "ON agent_plan_execution_items(fileUid)"
+                )
             }
         }
     }

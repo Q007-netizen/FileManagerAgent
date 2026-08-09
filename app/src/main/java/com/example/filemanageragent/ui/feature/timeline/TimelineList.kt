@@ -133,7 +133,7 @@ internal fun TimelineLoadingList() {
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(Color.White, RoundedCornerShape(16.dp))
+                        .background(FileManagerColors.Surface, RoundedCornerShape(16.dp))
                         .border(1.dp, FileManagerColors.CardBorder, RoundedCornerShape(16.dp)),
                 )
             }
@@ -290,7 +290,7 @@ private fun TimelineNode(
                 Icon(
                     imageVector = style.icon,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = FileManagerColors.OnAccent,
                     modifier = Modifier.size(9.dp),
                 )
             }
@@ -310,7 +310,7 @@ private fun FileActivityCard(
     Card(
         modifier = modifier.height(104.dp),
         shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = FileManagerColors.Surface),
         border = BorderStroke(1.dp, FileManagerColors.CardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
@@ -461,6 +461,7 @@ private data class TimelineActionStyle(
     val icon: ImageVector,
 )
 
+@Composable
 private fun timelineActionStyle(action: String): TimelineActionStyle = when (action) {
     "新增" -> TimelineActionStyle(FileManagerColors.Blue, FileManagerColors.BlueSoft, Icons.Outlined.Add)
     "修改", "重命名" -> TimelineActionStyle(FileManagerColors.Mint, FileManagerColors.MintSoft, Icons.Outlined.Edit)
@@ -504,6 +505,7 @@ internal fun timelineFileGroup(fileName: String): String = when (fileName.fileEx
     else -> "其他"
 }
 
+@Composable
 private fun timelineActivityDescription(event: TimelineEventUi) = buildAnnotatedString {
     val highlightStyle = SpanStyle(color = FileManagerColors.Blue, fontWeight = FontWeight.Medium)
     when (event.action) {

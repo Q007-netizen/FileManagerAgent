@@ -184,7 +184,7 @@ private fun ZipDirectoryContent(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-                color = Color.White,
+                color = FileManagerColors.Surface,
                 shadowElevation = 0.dp,
             ) {
                 Row(
@@ -240,7 +240,7 @@ private fun ZipDirectoryContent(
                     .fillMaxWidth()
                     .height(12.dp)
                     .background(
-                        Color.White,
+                        FileManagerColors.Surface,
                         RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
                     ),
             )
@@ -258,7 +258,7 @@ private fun ArchiveSummaryCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 0.dp,
     ) {
         Row(
@@ -318,7 +318,7 @@ private fun ZipTreeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.White),
+            .background(FileManagerColors.Surface),
     ) {
         Row(
             modifier = Modifier

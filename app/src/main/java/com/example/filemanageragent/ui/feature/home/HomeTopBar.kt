@@ -37,8 +37,8 @@ internal fun HomeTopBar(onOpenMenu: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FileMateAppIcon(
-            modifier = Modifier.size(44.dp),
-            cornerRadius = 13.dp,
+            modifier = Modifier.size(40.dp),
+            cornerRadius = 10.dp,
             contentDescription = "FileMate",
         )
         Spacer(Modifier.width(12.dp))
@@ -53,7 +53,7 @@ internal fun HomeTopBar(onOpenMenu: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "AI 文件助手",
+                text = "本地文件管理",
                 color = FileManagerColors.TextSubtle,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
@@ -65,10 +65,10 @@ internal fun HomeTopBar(onOpenMenu: () -> Unit) {
             modifier = Modifier.border(
                 HomeDimens.BorderWidth,
                 FileManagerColors.MenuBorder,
-                RoundedCornerShape(12.dp),
+                RoundedCornerShape(8.dp),
             ),
             color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(8.dp),
         ) {
             IconButton(onClick = onOpenMenu, modifier = Modifier.size(40.dp)) {
                 Icon(

@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -48,16 +47,11 @@ internal fun DailyActivitySummaryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(17.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(FileManagerColors.TimelineSummaryStart, FileManagerColors.TimelineSummaryEnd),
-                ),
-                shape = shape,
-            )
+            .background(FileManagerColors.Surface, shape)
             .border(1.dp, FileManagerColors.TimelineSummaryBorder, shape)
             .semantics {
                 role = Role.Button
@@ -70,18 +64,13 @@ internal fun DailyActivitySummaryCard(
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(FileManagerColors.Blue, FileManagerColors.Purple),
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                ),
+                .background(FileManagerColors.Blue, RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Outlined.BarChart,
                 contentDescription = null,
-                tint = Color.White,
+                tint = FileManagerColors.OnAccent,
                 modifier = Modifier.size(23.dp),
             )
         }
@@ -128,7 +117,7 @@ internal fun TimelineStatsSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = FileManagerColors.Surface,
     ) {
         Column(
             modifier = Modifier

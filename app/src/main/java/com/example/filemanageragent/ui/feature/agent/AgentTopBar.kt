@@ -1,14 +1,11 @@
 package com.example.filemanageragent.ui.feature.agent
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -19,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -37,17 +33,7 @@ internal fun AgentTopBar(
     TopAppBar(
         title = {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("FileMate AI", style = MaterialTheme.typography.titleLarge)
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .padding(start = 6.dp)
-                            .size(16.dp),
-                    )
-                }
+                Text("FileMate Agent", style = MaterialTheme.typography.titleLarge)
                 Text(
                     text = conversationTitle,
                     style = MaterialTheme.typography.bodySmall,

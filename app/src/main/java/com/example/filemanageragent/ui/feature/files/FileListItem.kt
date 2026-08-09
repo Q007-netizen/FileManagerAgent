@@ -184,11 +184,11 @@ fun FileTypeBadge(fileName: String, modifier: Modifier = Modifier, category: Str
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(9.dp)
-                        .background(Color.White.copy(alpha = .36f), RoundedCornerShape(bottomStart = 5.dp, topEnd = 7.dp)),
+                        .background(FileManagerColors.OnAccent.copy(alpha = .36f), RoundedCornerShape(bottomStart = 5.dp, topEnd = 7.dp)),
                 )
                 Text(
                     text = style.label,
-                    color = Color.White,
+                    color = FileManagerColors.OnAccent,
                     fontWeight = FontWeight.Bold,
                     fontSize = when {
                         style.label.length <= 1 -> 14.sp
@@ -210,12 +210,12 @@ fun FileTypeBadge(fileName: String, modifier: Modifier = Modifier, category: Str
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(9.dp)
-                        .background(Color.White.copy(alpha = .36f), RoundedCornerShape(bottomStart = 5.dp, topEnd = 7.dp)),
+                        .background(FileManagerColors.OnAccent.copy(alpha = .36f), RoundedCornerShape(bottomStart = 5.dp, topEnd = 7.dp)),
                 )
                 Icon(
                     imageVector = requireNotNull(style.icon),
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = FileManagerColors.OnAccent,
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -236,6 +236,7 @@ private fun labeledFileType(label: String, accent: Color, container: Color) =
 private fun illustratedFileType(icon: ImageVector, accent: Color, container: Color) =
     FileTypeStyle(icon = icon, label = null, accent = accent, container = container)
 
+@Composable
 private fun fileTypeStyle(fileName: String, category: String?): FileTypeStyle {
     val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when (extension) {
@@ -243,7 +244,7 @@ private fun fileTypeStyle(fileName: String, category: String?): FileTypeStyle {
         "doc", "docx", "odt" -> labeledFileType("W", FileManagerColors.Blue, FileManagerColors.BlueSoft)
         "xls", "xlsx", "csv", "ods" -> labeledFileType("X", FileManagerColors.Mint, FileManagerColors.MintSoft)
         "ppt", "pptx", "odp" -> labeledFileType("P", FileManagerColors.Orange, FileManagerColors.OrangeSoft)
-        "txt", "md", "rtf" -> labeledFileType("TXT", FileManagerColors.Slate, MaterialThemeFallback)
+        "txt", "md", "rtf" -> labeledFileType("TXT", FileManagerColors.Slate, FileManagerColors.RelevanceNeutralSoft)
         "zip", "rar", "7z", "tar", "gz" -> labeledFileType("ZIP", FileManagerColors.Orange, FileManagerColors.OrangeSoft)
         "exe", "msi" -> labeledFileType("EXE", FileManagerColors.Blue, FileManagerColors.BlueSoft)
         "apk", "xapk", "apks" -> illustratedFileType(Icons.Outlined.Android, FileManagerColors.Mint, FileManagerColors.MintSoft)
@@ -261,17 +262,16 @@ private fun fileTypeStyle(fileName: String, category: String?): FileTypeStyle {
             "Word 文档" -> labeledFileType("W", FileManagerColors.Blue, FileManagerColors.BlueSoft)
             "Excel 表格" -> labeledFileType("X", FileManagerColors.Mint, FileManagerColors.MintSoft)
             "PPT 演示" -> labeledFileType("P", FileManagerColors.Orange, FileManagerColors.OrangeSoft)
-            "文本文档", "文档" -> labeledFileType("TXT", FileManagerColors.Slate, MaterialThemeFallback)
+            "文本文档", "文档" -> labeledFileType("TXT", FileManagerColors.Slate, FileManagerColors.RelevanceNeutralSoft)
             "压缩包" -> labeledFileType("ZIP", FileManagerColors.Orange, FileManagerColors.OrangeSoft)
             "安装包" -> illustratedFileType(Icons.Outlined.Android, FileManagerColors.Mint, FileManagerColors.MintSoft)
             "图片" -> illustratedFileType(Icons.Outlined.Image, FileManagerColors.Purple, FileManagerColors.PurpleSoft)
             "视频" -> illustratedFileType(Icons.Outlined.Movie, FileManagerColors.Pink, FileManagerColors.PinkSoft)
             "音频" -> illustratedFileType(Icons.Outlined.MusicNote, FileManagerColors.Cyan, FileManagerColors.CyanSoft)
             "代码文件", "代码与文本" -> labeledFileType("</>", FileManagerColors.Purple, FileManagerColors.PurpleSoft)
-            else -> illustratedFileType(Icons.AutoMirrored.Outlined.InsertDriveFile, FileManagerColors.Slate, MaterialThemeFallback)
+            else -> illustratedFileType(Icons.AutoMirrored.Outlined.InsertDriveFile, FileManagerColors.Slate, FileManagerColors.RelevanceNeutralSoft)
         }
     }
 }
 
-private val MaterialThemeFallback = Color(0xFFF0F3F8)
 private val fileDateFormat = SimpleDateFormat("yyyy-MM-dd  HH:mm", Locale.CHINA)

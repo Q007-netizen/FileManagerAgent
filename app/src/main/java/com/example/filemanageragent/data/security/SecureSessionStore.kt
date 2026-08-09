@@ -1,5 +1,6 @@
 package com.example.filemanageragent.data.security
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -30,6 +31,9 @@ data class StoredSession(
     val usesServerAiKey: Boolean,
 )
 
+// Authentication writes are deliberately synchronous: callers must never observe a session or
+// completed logout before the encrypted credential change is durable on disk.
+@SuppressLint("ApplySharedPref")
 class SecureSessionStore(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val gson = Gson()

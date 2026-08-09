@@ -42,10 +42,18 @@ import com.example.filemanageragent.domain.model.FileActivity
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -77,6 +85,11 @@ private data class ConversationHistorySnapshot(
     val relatedFilesByMessage: Map<String, List<IndexedFile>>,
 )
 
+private data class AttachmentPickerSnapshot(
+    val files: List<IndexedFile>,
+    val customCategories: List<CustomFileCategory>,
+)
+
 data class AgentUiState(
     val command: String = "",
     val results: List<IndexedFile> = emptyList(),
@@ -101,6 +114,8 @@ data class AgentUiState(
     val isLoading: Boolean = false,
     val isUploading: Boolean = false,
     val isProcessingPlan: Boolean = false,
+    val isBatchOperating: Boolean = false,
+    val batchOperationMessage: String? = null,
     val isCreatingConversation: Boolean = false,
     val isLoadingHistory: Boolean = false,
     val conversationActionId: String? = null,
@@ -109,6 +124,7 @@ data class AgentUiState(
     val error: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AgentViewModel(
     private val fileRepository: FileRepository,
     private val authRepository: AuthRepository,
@@ -128,17 +144,43 @@ class AgentViewModel(
 
     init {
         viewModelScope.launch {
-            combine(fileRepository.observeAllFiles(), preferencesStore.state) { files, preferences ->
-                files to preferences.customFileCategories
-            }.collect { (files, customCategories) ->
-                _uiState.update {
-                    it.copy(
-                        isLoadingAttachmentPicker = false,
-                        attachmentPickerFiles = files,
-                        attachmentPickerCustomCategories = customCategories,
-                    )
+            uiState
+                .map { state: AgentUiState -> state.isAttachmentPickerVisible }
+                .distinctUntilChanged()
+                .flatMapLatest { isVisible: Boolean ->
+                    val snapshotFlow: Flow<AttachmentPickerSnapshot?> = if (!isVisible) {
+                        flowOf<AttachmentPickerSnapshot?>(null)
+                    } else {
+                        combine(
+                            fileRepository.observeAllFiles(),
+                            preferencesStore.state,
+                        ) { files, preferences ->
+                            AttachmentPickerSnapshot(
+                                files = files,
+                                customCategories = preferences.customFileCategories,
+                            )
+                        }
+                    }
+                    snapshotFlow
                 }
-            }
+                .flowOn(Dispatchers.Default)
+                .collect { snapshot: AttachmentPickerSnapshot? ->
+                    _uiState.update { current ->
+                        if (!current.isAttachmentPickerVisible || snapshot == null) {
+                            current.copy(
+                                isLoadingAttachmentPicker = true,
+                                attachmentPickerFiles = emptyList(),
+                                attachmentPickerCustomCategories = emptyList(),
+                            )
+                        } else {
+                            current.copy(
+                                isLoadingAttachmentPicker = false,
+                                attachmentPickerFiles = snapshot.files,
+                                attachmentPickerCustomCategories = snapshot.customCategories,
+                            )
+                        }
+                    }
+                }
         }
         viewModelScope.launch {
             agentPlanExecutionRepository.observeInterrupted().collect { interrupted ->
@@ -164,7 +206,11 @@ class AgentViewModel(
     fun updateCommand(value: String) = _uiState.update { it.copy(command = value, error = null) }
 
     fun openAttachmentPicker() = _uiState.update {
-        it.copy(isAttachmentPickerVisible = true, error = null)
+        it.copy(
+            isAttachmentPickerVisible = true,
+            isLoadingAttachmentPicker = true,
+            error = null,
+        )
     }
 
     fun closeAttachmentPicker() = _uiState.update {
@@ -764,6 +810,22 @@ class AgentViewModel(
         uploadAttachment(uri)
     }
 
+    fun addIndexedFileToChat(fileId: Long) = viewModelScope.launch {
+        if (uiState.value.isUploading) return@launch
+        if (uiState.value.isConversationReadOnly) {
+            _uiState.update { it.copy(error = "历史会话已归档，请先新建会话") }
+            return@launch
+        }
+        val file = fileRepository.findFilesByIds(listOf(fileId)).firstOrNull()
+        if (file == null) {
+            _uiState.update { it.copy(error = "文件不存在或已被移动") }
+            return@launch
+        }
+        val uri = runCatching { Uri.parse(file.uri) }.getOrNull()
+        if (uri == null || !canUploadUri(uri)) return@launch
+        uploadAttachmentInternal(uri, manageUploadingState = true)
+    }
+
     fun uploadAttachment(uri: Uri) = viewModelScope.launch {
         if (uiState.value.isUploading) return@launch
         if (!canUploadUri(uri)) return@launch
@@ -964,6 +1026,71 @@ class AgentViewModel(
         }
     }
 
+    fun setBatchFavorite(fileIds: Set<Long>, favorite: Boolean) = viewModelScope.launch {
+        if (fileIds.isEmpty() || uiState.value.isBatchOperating) return@launch
+        _uiState.update { it.copy(isBatchOperating = true, batchOperationMessage = null) }
+        val succeeded = mutableSetOf<Long>()
+        fileIds.forEach { fileId ->
+            runCatching { fileRepository.setFavorite(fileId, favorite) }
+                .onSuccess { succeeded += fileId }
+        }
+        val failedCount = fileIds.size - succeeded.size
+        _uiState.update { state ->
+            state.copy(
+                results = state.results.map { file ->
+                    if (file.id in succeeded) file.copy(isFavorite = favorite) else file
+                },
+                messages = state.messages.map { message ->
+                    message.copy(
+                        relatedFiles = message.relatedFiles.map { file ->
+                            if (file.id in succeeded) file.copy(isFavorite = favorite) else file
+                        },
+                    )
+                },
+                isBatchOperating = false,
+                batchOperationMessage = batchOperationSummary(
+                    action = if (favorite) "收藏" else "取消收藏",
+                    successCount = succeeded.size,
+                    failedCount = failedCount,
+                ),
+            )
+        }
+    }
+
+    fun setBatchCategoryMembership(
+        categoryId: String,
+        fileIds: Set<Long>,
+        assigned: Boolean,
+    ) = viewModelScope.launch {
+        if (fileIds.isEmpty() || uiState.value.isBatchOperating) return@launch
+        _uiState.update { it.copy(isBatchOperating = true, batchOperationMessage = null) }
+        preferencesStore.setFilesInCustomCategory(categoryId, fileIds, assigned)
+            .onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isBatchOperating = false,
+                        batchOperationMessage = if (assigned) {
+                            "已将 ${fileIds.size} 个文件加入分类"
+                        } else {
+                            "已将 ${fileIds.size} 个文件移出分类"
+                        },
+                    )
+                }
+            }
+            .onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isBatchOperating = false,
+                        batchOperationMessage = error.message ?: "更新文件分类失败",
+                    )
+                }
+            }
+    }
+
+    fun consumeBatchOperationMessage() {
+        _uiState.update { it.copy(batchOperationMessage = null) }
+    }
+
     fun recordOpened(id: Long) = viewModelScope.launch { fileRepository.recordFileOpened(id) }
 
     private suspend fun ensureConversation(): String {
@@ -1074,7 +1201,7 @@ class AgentViewModel(
                     }
                 }
             else -> targets.resolved.mapIndexed { index, target ->
-                val existing = finishedItems[index]
+                val existing = finishedItems.getOrNull(index)
                 val result = existing
                     ?: alreadyAppliedResult(plan, target, moveTargetTreeUri)?.takeIf { recovering }
                     ?: run {
@@ -1592,6 +1719,16 @@ class AgentViewModel(
                 ) as T
         }
     }
+}
+
+internal fun batchOperationSummary(
+    action: String,
+    successCount: Int,
+    failedCount: Int,
+): String = when {
+    failedCount <= 0 -> "已${action} $successCount 个文件"
+    successCount <= 0 -> "${action}失败，共 $failedCount 个文件未处理"
+    else -> "已${action} $successCount 个文件，另有 $failedCount 个失败"
 }
 
 internal fun resolveAgentRenameName(

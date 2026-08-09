@@ -1,6 +1,5 @@
 package com.example.filemanageragent.ui.feature.timeline
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.ui.feature.files.openFile
 import com.example.filemanageragent.ui.feature.preview.FilePreviewKind
 import com.example.filemanageragent.ui.feature.preview.filePreviewKind
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.theme.FileManagerColors
 import java.time.Instant
 import java.time.LocalDate
@@ -28,7 +28,6 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun TimelineRoute(
     repository: FileRepository,
-    onBack: () -> Unit,
     onOpenDetails: (Long) -> Unit,
     onPreviewFile: (Long) -> Unit,
     onPreviewZip: (Long) -> Unit,
@@ -37,10 +36,10 @@ fun TimelineRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
 
     TimelineScreen(
         state = state,
-        onBack = onBack,
         onSelectFilter = viewModel::selectFilter,
         onOpenFile = { file ->
             when (filePreviewKind(file)) {
@@ -48,7 +47,7 @@ fun TimelineRoute(
                 FilePreviewKind.EXTERNAL -> {
                     openFile(context, file)
                         .onSuccess { viewModel.recordOpened(file.id) }
-                        .onFailure { Toast.makeText(context, it.message ?: "无法打开文件", Toast.LENGTH_SHORT).show() }
+                        .onFailure { snackbar.show(it.message ?: "无法打开文件") }
                 }
                 else -> onPreviewFile(file.id)
             }
@@ -61,7 +60,6 @@ fun TimelineRoute(
 @Composable
 fun TimelineScreen(
     state: TimelineUiState,
-    onBack: () -> Unit,
     onSelectFilter: (String) -> Unit,
     onOpenFile: (IndexedFile) -> Unit,
     onOpenDetails: (Long) -> Unit,
@@ -81,7 +79,6 @@ fun TimelineScreen(
     ) {
         TimelineTopBar(
             hasActiveFilters = advancedFilter.isActive,
-            onBack = onBack,
             onOpenFilters = { showFilterSheet = true },
         )
         TimelineFilterBar(

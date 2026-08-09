@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
@@ -30,7 +31,7 @@ internal fun FileSearchBar(
     onVoiceInput: () -> Unit,
     onOpenSmartSearch: () -> Unit,
 ) {
-    val searchShape = RoundedCornerShape(16.dp)
+    val searchShape = RoundedCornerShape(10.dp)
     Surface(
         onClick = onOpenSearch,
         modifier = Modifier
@@ -70,17 +71,17 @@ internal fun FileSearchBar(
             }
             Surface(
                 onClick = onOpenSmartSearch,
-                modifier = Modifier.size(36.dp),
-                color = FileManagerColors.BlueSoft,
-                shape = RoundedCornerShape(11.dp),
+                modifier = Modifier.width(54.dp).height(36.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "AI",
+                        text = "Agent",
                         modifier = Modifier.fillMaxWidth(),
-                        color = FileManagerColors.Blue,
+                        color = FileManagerColors.TextBody,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }

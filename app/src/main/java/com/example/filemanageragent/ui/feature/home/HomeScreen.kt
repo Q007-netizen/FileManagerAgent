@@ -1,6 +1,5 @@
 package com.example.filemanageragent.ui.feature.home
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,13 +13,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.repository.FileRepository
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
 @Composable
@@ -43,14 +41,14 @@ fun HomeRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val categoryMessage by viewModel.categoryMessage.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     var showCreateCategory by rememberSaveable { mutableStateOf(false) }
     var categoryName by rememberSaveable { mutableStateOf("") }
     var pendingDeleteCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(categoryMessage) {
         categoryMessage?.let { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            snackbar.show(message)
             viewModel.clearCategoryMessage()
         }
     }
@@ -124,12 +122,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(FileManagerColors.BlueGlow, FileManagerColors.Background),
-                    endY = 460f,
-                )
-            ),
+            .background(FileManagerColors.Background),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

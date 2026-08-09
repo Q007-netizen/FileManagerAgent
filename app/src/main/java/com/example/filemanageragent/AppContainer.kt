@@ -45,6 +45,7 @@ class AppContainer(context: Context) {
         FileManagerDatabase.MIGRATION_4_5,
         FileManagerDatabase.MIGRATION_5_6,
         FileManagerDatabase.MIGRATION_6_7,
+        FileManagerDatabase.MIGRATION_7_8,
     ).build()
 
     val apiKeyStore = SecureApiKeyStore(appContext)

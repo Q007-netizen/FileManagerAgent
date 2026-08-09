@@ -80,8 +80,19 @@ fun availableFileCategories(files: List<IndexedFile>): List<Pair<String, Int>> {
     }
 }
 
-fun attachmentFileCategories(files: List<IndexedFile>): List<Pair<String, Int>> =
-    attachmentCategoryOrder.map { category -> category to filesForCategory(files, category).size }
+fun attachmentFileCategories(files: List<IndexedFile>): List<Pair<String, Int>> {
+    val categoryCounts = files.groupingBy(::normalizedFileCategory).eachCount()
+    val documentCount = documentCategories.sumOf { categoryCounts[it] ?: 0 }
+    return attachmentCategoryOrder.map { category ->
+        category to when (category) {
+            ALL_FILE_CATEGORY -> files.size
+            DOCUMENT_FILE_CATEGORY -> documentCount
+            else -> categoryCounts[category].orZero()
+        }
+    }
+}
+
+private fun Int?.orZero(): Int = this ?: 0
 
 fun filesForCategory(files: List<IndexedFile>, selectedCategory: String): List<IndexedFile> =
     when (selectedCategory) {
@@ -152,6 +163,7 @@ fun FileCategoryHeader(category: String, count: Int, modifier: Modifier = Modifi
     }
 }
 
+@Composable
 private fun categoryAccent(category: String): Color = when (category) {
     "文档", "PDF", "Word 文档" -> FileManagerColors.Blue
     "Excel 表格" -> FileManagerColors.Mint

@@ -1,6 +1,5 @@
 package com.example.filemanageragent.ui.feature.files
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,6 +37,7 @@ import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.ui.feature.common.EmptyState
 import com.example.filemanageragent.ui.feature.preview.FilePreviewKind
 import com.example.filemanageragent.ui.feature.preview.filePreviewKind
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.theme.FileManagerColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,6 +57,7 @@ fun FolderLocationScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     val targetFile = remember(state.files, fileId) { state.files.firstOrNull { it.id == fileId } }
     val folderFiles = remember(state.files, targetFile?.parentUri) {
         targetFile?.let { target ->
@@ -139,14 +140,14 @@ fun FolderLocationScreen(
                                     FilePreviewKind.EXTERNAL -> {
                                         openFile(context, file)
                                             .onSuccess { viewModel.recordOpened(file.id) }
-                                            .onFailure { Toast.makeText(context, "无法打开文件", Toast.LENGTH_SHORT).show() }
+                                            .onFailure { snackbar.show(it.message ?: "无法打开文件") }
                                     }
                                     else -> onPreviewFile(file.id)
                                 }
                             },
                             onShare = {
                                 shareFile(context, file).onFailure {
-                                    Toast.makeText(context, "无法分享文件", Toast.LENGTH_SHORT).show()
+                                    snackbar.show(it.message ?: "无法分享文件")
                                 }
                             },
                             onToggleFavorite = { viewModel.toggleFavorite(file.id) },

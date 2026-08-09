@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -47,8 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -124,7 +121,7 @@ internal fun InboxFileList(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        color = Color.White,
+                        color = FileManagerColors.Surface,
                         border = BorderStroke(1.dp, FileManagerColors.CardBorder),
                         shadowElevation = 0.dp,
                     ) {
@@ -164,21 +161,13 @@ internal fun InboxBatchOrganizeBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth(.74f)
             .height(46.dp)
-            .shadow(
-                elevation = 4.dp,
-                shape = shape,
-                ambientColor = FileManagerColors.Purple.copy(alpha = .16f),
-                spotColor = FileManagerColors.Blue.copy(alpha = .2f),
-            )
             .background(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(FileManagerColors.InboxBatchStart, FileManagerColors.Purple),
-                ),
+                color = FileManagerColors.InboxBatchStart,
                 shape = shape,
             )
             .semantics {
@@ -190,17 +179,17 @@ internal fun InboxBatchOrganizeBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = Icons.Outlined.AutoAwesome,
+            imageVector = Icons.Outlined.CheckCircle,
             contentDescription = null,
-            tint = Color.White,
+            tint = FileManagerColors.OnAccent,
             modifier = Modifier.size(19.dp),
         )
         Text(
-            text = "一键整理（$fileCount 个待整理文件）",
+            text = "整理文件（$fileCount 个）",
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 8.dp),
-            color = Color.White,
+            color = FileManagerColors.OnAccent,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -209,13 +198,13 @@ internal fun InboxBatchOrganizeBar(
         Box(
             modifier = Modifier
                 .size(30.dp)
-                .background(Color.White.copy(alpha = .2f), CircleShape),
+                .background(FileManagerColors.OnAccent.copy(alpha = .2f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color.White,
+                tint = FileManagerColors.OnAccent,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -343,7 +332,7 @@ private fun InboxFileActionBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(39.dp),
+            .height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         InboxQuickAction(
@@ -385,7 +374,7 @@ private fun RowScope.InboxQuickAction(
     Row(
         modifier = Modifier
             .weight(1f)
-            .height(39.dp)
+            .height(48.dp)
             .clickable(enabled = enabled, onClick = onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,

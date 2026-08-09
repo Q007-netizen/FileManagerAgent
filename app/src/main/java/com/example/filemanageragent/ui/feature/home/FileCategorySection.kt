@@ -15,13 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
@@ -75,7 +75,7 @@ internal fun FileCategorySection(
             route = "",
             count = category.fileCount,
             subtitle = "虚拟分类 · 原文件不移动",
-            icon = Icons.Outlined.Label,
+            icon = Icons.AutoMirrored.Outlined.Label,
             accent = FileManagerColors.Cyan,
             container = FileManagerColors.CyanSoft,
             customCategoryId = category.id,
@@ -139,7 +139,7 @@ private fun FileCategoryCard(
     var menuExpanded by remember(category.customCategoryId) { mutableStateOf(false) }
     Surface(
         modifier = modifier
-            .heightIn(min = 132.dp)
+            .heightIn(min = 116.dp)
             .border(HomeDimens.BorderWidth, FileManagerColors.CardBorder, shape)
             .clickable(onClick = onClick),
         color = MaterialTheme.colorScheme.surface,
@@ -207,10 +207,10 @@ private fun FileCategoryCard(
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = category.count.toString(),
-                    color = category.accent,
-                    fontSize = 21.sp,
+                    color = FileManagerColors.TextPrimary,
+                    fontSize = 19.sp,
                     lineHeight = 25.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
                 Text(

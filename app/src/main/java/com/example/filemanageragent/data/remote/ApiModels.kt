@@ -66,7 +66,15 @@ data class BaselineStartRequest(
     val generationId: String,
     val expectedFileCount: Long,
     val expectedDigest: String,
-)
+    val expectedCategoryCount: Long,
+    val expectedRelationCount: Long,
+) {
+    init {
+        require(expectedFileCount >= 0L) { "expectedFileCount must be non-negative" }
+        require(expectedCategoryCount >= 0L) { "expectedCategoryCount must be non-negative" }
+        require(expectedRelationCount >= 0L) { "expectedRelationCount must be non-negative" }
+    }
+}
 
 data class BaselineFileItemDto(
     val fileUid: String,

@@ -1,6 +1,7 @@
 package com.example.filemanageragent.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,12 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +33,7 @@ import com.example.filemanageragent.data.scanner.RawFileScanner
 import com.example.filemanageragent.data.shizuku.ShizukuAccessManager
 import com.example.filemanageragent.data.shizuku.ShizukuQqContract
 import com.example.filemanageragent.data.shizuku.ShizukuQqDirectoryStatus
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -46,22 +44,27 @@ fun StartupDirectoryAccess(
     shizukuAccessManager: ShizukuAccessManager,
 ) {
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val shizukuState by shizukuAccessManager.state.collectAsStateWithLifecycle()
     val preferences = remember(context) {
         context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     }
-    var showPermissionDialog by rememberSaveable { mutableStateOf(false) }
+    var showPermissionEducation by rememberSaveable { mutableStateOf(false) }
     var permissionPromptShownThisSession by rememberSaveable { mutableStateOf(false) }
+    var accessRevokedNoticeShownThisSession by rememberSaveable { mutableStateOf(false) }
     var baselineImportRunning by remember { mutableStateOf(false) }
     var refreshRunning by remember { mutableStateOf(false) }
     var lastRefreshAt by remember { mutableLongStateOf(0L) }
     var qqRefreshRunning by remember { mutableStateOf(false) }
     var lastQqRefreshAt by remember { mutableLongStateOf(0L) }
     var lastQqDirectoryRevision by remember { mutableStateOf<Long?>(null) }
-    var startupGateVisible by remember {
-        mutableStateOf(!preferences.getBoolean(BASELINE_READY_KEY, false))
+    var startupGateVisible by remember(context, preferences) {
+        mutableStateOf(
+            hasAllFilesAccess(context) &&
+                !preferences.getBoolean(BASELINE_READY_KEY, false),
+        )
     }
 
     // Only the first baseline import blocks the UI. Normal foreground and QQ refreshes
@@ -70,6 +73,10 @@ fun StartupDirectoryAccess(
     val startupScanMessage = when {
         baselineImportRunning -> "正在建立文件索引…"
         else -> "正在准备文件扫描…"
+    }
+
+    val markAccessPromptHandled: () -> Unit = {
+        preferences.edit().putBoolean(ALL_FILES_PROMPT_HANDLED_KEY, true).apply()
     }
 
     val initializeAllFiles: () -> Unit = initialize@{
@@ -83,18 +90,10 @@ fun StartupDirectoryAccess(
                             .putBoolean(BASELINE_READY_KEY, true)
                             .putBoolean(ALL_FILES_PROMPT_HANDLED_KEY, true)
                             .apply()
-                        Toast.makeText(
-                            context,
-                            "已导入并分类 $count 个文件，首次导入不计入新增",
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        snackbar.show("已导入并分类 $count 个文件，首次导入不计入新增")
                     }
                     .onFailure { error ->
-                        Toast.makeText(
-                            context,
-                            error.message ?: "读取全部文件失败，请检查访问权限",
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        snackbar.show(error.message ?: "读取全部文件失败，请检查访问权限")
                     }
             } finally {
                 baselineImportRunning = false
@@ -105,35 +104,36 @@ fun StartupDirectoryAccess(
     val allFilesSettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
+        markAccessPromptHandled()
         if (hasAllFilesAccess(context)) {
             initializeAllFiles()
         } else {
-            Toast.makeText(context, "未获得全部文件访问，可稍后在“我的”页面开启", Toast.LENGTH_LONG).show()
+            snackbar.show(
+                message = "未开启完整文件访问，当前仍可使用已授权目录和缓存索引",
+                actionLabel = "重试",
+                onAction = { openAllFilesSettings(context) },
+            )
         }
     }
 
     val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        markAccessPromptHandled()
         if (granted) {
             initializeAllFiles()
         } else {
-            Toast.makeText(context, "未获得文件访问权限，可稍后在“我的”页面开启", Toast.LENGTH_LONG).show()
+            snackbar.show(
+                message = "文件访问权限未开启，可在系统应用设置中重新授权",
+                actionLabel = "应用设置",
+                onAction = { openApplicationSettings(context) },
+            )
         }
     }
 
     val requestAllFilesAccess: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appSettingsIntent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}"),
-            )
-            val settingsIntent = if (appSettingsIntent.resolveActivity(context.packageManager) != null) {
-                appSettingsIntent
-            } else {
-                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-            }
-            allFilesSettingsLauncher.launch(settingsIntent)
+            requestAllFilesSettings(context, allFilesSettingsLauncher::launch)
         } else {
             legacyStoragePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
@@ -178,10 +178,44 @@ fun StartupDirectoryAccess(
                 val directories = repository.observeManagedDirectories().first()
                 val hasFullStorageAccess = hasAllFilesAccess(context)
                 val hasAllFilesRoot = directories.any { it.treeUri == RawFileScanner.ROOT_URI }
-                if (!hasFullStorageAccess && !permissionPromptShownThisSession) {
-                    delay(350)
-                    permissionPromptShownThisSession = true
-                    showPermissionDialog = true
+                val hasManagedDirectory = directories.any {
+                    it.treeUri != RawFileScanner.ROOT_URI &&
+                        it.treeUri != ShizukuQqContract.ROOT_URI
+                }
+                val promptHandled = preferences.getBoolean(ALL_FILES_PROMPT_HANDLED_KEY, false)
+                val baselineWasReady = preferences.getBoolean(BASELINE_READY_KEY, false)
+
+                if (!hasFullStorageAccess) {
+                    if (
+                        shouldShowStorageAccessEducation(
+                            hasAllFilesAccess = false,
+                            promptHandled = promptHandled,
+                            hasManagedDirectory = hasManagedDirectory,
+                        ) && !permissionPromptShownThisSession
+                    ) {
+                        delay(700)
+                        permissionPromptShownThisSession = true
+                        showPermissionEducation = true
+                    } else if (baselineWasReady && !accessRevokedNoticeShownThisSession) {
+                        accessRevokedNoticeShownThisSession = true
+                        snackbar.show(
+                            message = "完整文件访问已关闭，当前仅显示缓存或已授权目录",
+                            actionLabel = "恢复权限",
+                            onAction = requestAllFilesAccess,
+                        )
+                    }
+
+                    // SAF grants remain useful without broad storage access. Refresh only stale
+                    // directories and never interrupt the user with another permission prompt.
+                    directories.forEach { directory ->
+                        if (
+                            directory.treeUri != ShizukuQqContract.ROOT_URI &&
+                            directory.treeUri != RawFileScanner.ROOT_URI &&
+                            now - (directory.lastScannedAtMillis ?: 0L) >= SAF_REFRESH_INTERVAL_MILLIS
+                        ) {
+                            repository.scanDirectory(directory.treeUri)
+                        }
+                    }
                 } else if (hasFullStorageAccess && !hasAllFilesRoot) {
                     initializeAllFiles()
                 } else if (hasFullStorageAccess && hasAllFilesRoot) {
@@ -197,17 +231,6 @@ fun StartupDirectoryAccess(
                         // walking every shared-storage directory.
                         repository.syncMediaStoreIncrementally()
                     }
-                } else {
-                    // SAF providers do not offer a universal generation API. Refresh only stale
-                    // grants and keep showing cached data while this work runs.
-                    directories.forEach { directory ->
-                        if (
-                            directory.treeUri != ShizukuQqContract.ROOT_URI &&
-                            now - (directory.lastScannedAtMillis ?: 0L) >= SAF_REFRESH_INTERVAL_MILLIS
-                        ) {
-                            repository.scanDirectory(directory.treeUri)
-                        }
-                    }
                 }
             } finally {
                 refreshRunning = false
@@ -221,37 +244,16 @@ fun StartupDirectoryAccess(
         message = startupScanMessage,
     )
 
-    if (showPermissionDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showPermissionDialog = false
+    if (showPermissionEducation) {
+        StorageAccessEducationSheet(
+            onContinue = {
+                showPermissionEducation = false
+                markAccessPromptHandled()
+                requestAllFilesAccess()
             },
-            title = { Text("允许访问全部文件？") },
-            text = {
-                Text(
-                    "允许后，FileMate 会读取手机共享存储中的文档、图片、安装包等文件并自动分类。" +
-                        "首次导入只建立文件基线，不会计入新增；以后进入应用只进行快速增量同步，" +
-                        "只有首次导入后出现的文件才会标记为新增。",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showPermissionDialog = false
-                        requestAllFilesAccess()
-                    },
-                ) {
-                    Text("允许访问")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showPermissionDialog = false
-                    },
-                ) {
-                    Text("暂不允许")
-                }
+            onNotNow = {
+                showPermissionEducation = false
+                markAccessPromptHandled()
             },
         )
     }
@@ -313,6 +315,50 @@ private fun hasAllFilesAccess(context: Context): Boolean =
             Manifest.permission.READ_EXTERNAL_STORAGE,
         ) == PackageManager.PERMISSION_GRANTED
     }
+
+internal fun shouldShowStorageAccessEducation(
+    hasAllFilesAccess: Boolean,
+    promptHandled: Boolean,
+    hasManagedDirectory: Boolean,
+): Boolean = !hasAllFilesAccess && !promptHandled && !hasManagedDirectory
+
+private fun requestAllFilesSettings(
+    context: Context,
+    launch: (Intent) -> Unit,
+) {
+    launch(allFilesSettingsIntent(context))
+}
+
+private fun openAllFilesSettings(context: Context) {
+    runCatching {
+        context.startActivity(
+            allFilesSettingsIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
+// The action strings are inlined and this intent is launched only from the Android 11+ branch.
+@SuppressLint("InlinedApi")
+private fun allFilesSettingsIntent(context: Context): Intent {
+    val appSettingsIntent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        Uri.parse("package:${context.packageName}"),
+    )
+    val settingsIntent = if (appSettingsIntent.resolveActivity(context.packageManager) != null) {
+        appSettingsIntent
+    } else {
+        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+    }
+    return settingsIntent
+}
+
+private fun openApplicationSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${context.packageName}"),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
 
 private const val PREFERENCES_NAME = "file_access_state"
 private const val BASELINE_READY_KEY = "initial_file_baseline_ready_v1"

@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -21,6 +20,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +42,7 @@ import com.example.filemanageragent.data.shizuku.ShizukuAccessManager
 import com.example.filemanageragent.data.shizuku.ShizukuQqContract
 import com.example.filemanageragent.ui.theme.FileManagerColors
 import com.example.filemanageragent.ui.feature.trash.TrashSettingsDialog
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,6 +79,7 @@ fun ProfileScreen(
         initialValue = authRepository.currentSession(),
     )
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val storage = remember(context.filesDir.absolutePath) { readStorageSnapshot(context) }
@@ -98,7 +100,7 @@ fun ProfileScreen(
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showTrashSettingsDialog by remember { mutableStateOf(false) }
     var infoDialog by remember { mutableStateOf<ProfileDialogContent?>(null) }
-    var cacheBytes by remember { mutableStateOf(0L) }
+    var cacheBytes by remember { mutableLongStateOf(0L) }
     var suggestionDismissed by remember(state.pendingFileCount) { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -124,7 +126,7 @@ fun ProfileScreen(
                 val name = DocumentFile.fromTreeUri(context, uri)?.name ?: "已授权目录"
                 viewModel.addDirectory(uri.toString(), name)
             }.onFailure {
-                Toast.makeText(context, it.message ?: "目录授权失败", Toast.LENGTH_SHORT).show()
+                snackbar.show(it.message ?: "目录授权失败")
             }
         }
     }
@@ -204,7 +206,7 @@ fun ProfileScreen(
                     } else {
                         scope.launch {
                             authRepository.logout()
-                            Toast.makeText(context, "已退出登录", Toast.LENGTH_SHORT).show()
+                            snackbar.show("已退出登录")
                         }
                     }
                 },
@@ -269,7 +271,9 @@ fun ProfileScreen(
             state = state.shizukuAccess,
             isScanning = state.isScanning,
             operationMessage = state.message,
-            onOpenShizuku = { openShizuku(context) },
+            onOpenShizuku = {
+                openShizuku(context).onFailure { snackbar.show("无法打开 Shizuku") }
+            },
             onRefreshShizuku = viewModel::refreshShizukuAccess,
             onRequestAccess = viewModel::requestShizukuAccess,
             onCheckQqDirectory = viewModel::checkQqDirectory,
@@ -318,7 +322,7 @@ fun ProfileScreen(
                     withContext(Dispatchers.IO) { clearCacheDirectory(context.cacheDir) }
                     cacheBytes = withContext(Dispatchers.IO) { context.cacheDir.safeSize() }
                     showClearCacheDialog = false
-                    Toast.makeText(context, "缓存已清理", Toast.LENGTH_SHORT).show()
+                    snackbar.show("缓存已清理")
                 }
             },
         )
@@ -337,14 +341,13 @@ private fun readVersionName(context: Context): String = runCatching {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.0"
 }.getOrDefault("0.1.0")
 
-private fun openShizuku(context: Context) {
+private fun openShizuku(context: Context): Result<Unit> {
     val launchIntent = context.packageManager.getLaunchIntentForPackage(ShizukuQqContract.SHIZUKU_PACKAGE)
     val intent = launchIntent ?: Intent(
         Intent.ACTION_VIEW,
         Uri.parse("https://shizuku.rikka.app/zh-hans/download/"),
     )
-    runCatching { context.startActivity(intent) }
-        .onFailure { Toast.makeText(context, "无法打开 Shizuku", Toast.LENGTH_SHORT).show() }
+    return runCatching { context.startActivity(intent) }
 }
 
 private fun File.safeSize(): Long = when {

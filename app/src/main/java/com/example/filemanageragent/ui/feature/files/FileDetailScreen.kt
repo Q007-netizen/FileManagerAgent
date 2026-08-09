@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -77,6 +75,7 @@ import com.example.filemanageragent.data.repository.LocalFileRepository
 import com.example.filemanageragent.domain.model.IndexedFile
 import com.example.filemanageragent.ui.FileMateMark
 import com.example.filemanageragent.ui.feature.common.EmptyState
+import com.example.filemanageragent.ui.feedback.LocalAppSnackbarController
 import com.example.filemanageragent.ui.feature.preview.FilePreviewKind
 import com.example.filemanageragent.ui.feature.preview.filePreviewKind
 import com.example.filemanageragent.ui.feature.preview.previewActionLabel
@@ -101,6 +100,7 @@ fun FileDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbar = LocalAppSnackbarController.current
     val file = state.file
     var note by remember(file?.id, file?.note) { mutableStateOf(file?.note.orEmpty()) }
     var showNoteEditor by remember { mutableStateOf(false) }
@@ -117,14 +117,14 @@ fun FileDetailScreen(
                 )
                 viewModel.move(uri.toString())
             }.onFailure {
-                Toast.makeText(context, it.message ?: "无法获得目录权限", Toast.LENGTH_SHORT).show()
+                snackbar.show(it.message ?: "无法获得目录权限")
             }
         }
     }
 
     LaunchedEffect(state.message) {
         state.message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            snackbar.show(it)
             viewModel.clearMessage()
         }
     }
@@ -177,14 +177,14 @@ fun FileDetailScreen(
                                 FilePreviewKind.EXTERNAL -> {
                                     openFile(context, file)
                                         .onSuccess { viewModel.recordOpened() }
-                                        .onFailure { Toast.makeText(context, it.message ?: "无法打开文件", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { snackbar.show(it.message ?: "无法打开文件") }
                                 }
                                 else -> onPreviewFile(file.id)
                             }
                         },
                         onShare = {
                             shareFile(context, file).onFailure {
-                                Toast.makeText(context, it.message ?: "无法分享文件", Toast.LENGTH_SHORT).show()
+                                snackbar.show(it.message ?: "无法分享文件")
                             }
                         },
                         onRename = { showRename = true },
@@ -197,7 +197,10 @@ fun FileDetailScreen(
                     FileAttributesSection(
                         file = file,
                         onEditNote = { showNoteEditor = true },
-                        onCopy = { label, value -> copyToClipboard(context, label, value) },
+                        onCopy = { label, value ->
+                            copyToClipboard(context, label, value)
+                            snackbar.show("$label 已复制")
+                        },
                     )
                 }
                 item { DetailSectionDivider() }
@@ -402,7 +405,7 @@ private fun DetailTopBar(
 private fun FileHeaderSection(file: IndexedFile) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 0.dp,
     ) {
         Row(
@@ -467,7 +470,7 @@ private fun FileActionsSection(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 0.dp,
     ) {
         Row(
@@ -547,7 +550,7 @@ private fun FileAttributesSection(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 0.dp,
     ) {
         Column {
@@ -718,7 +721,7 @@ private fun AgentSuggestionSection(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 0.dp,
     ) {
         Row(
@@ -746,7 +749,7 @@ private fun AgentSuggestionSection(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = Icons.Outlined.Info,
                         contentDescription = null,
                         tint = FileManagerColors.Purple,
                         modifier = Modifier
@@ -779,11 +782,11 @@ private fun AgentSuggestionSection(
 
 @Composable
 private fun RecentOperationsSection(file: IndexedFile) {
-    val records = remember(file) { buildRecentRecords(file) }
+    val records = buildRecentRecords(file)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         shadowElevation = 0.dp,
     ) {
         Column {
@@ -889,6 +892,7 @@ private data class DetailRecord(
     val container: Color,
 )
 
+@Composable
 private fun buildRecentRecords(file: IndexedFile): List<DetailRecord> {
     val records = mutableListOf<DetailRecord>()
     if (file.isFavorite) {
@@ -916,9 +920,9 @@ private fun buildRecentRecords(file: IndexedFile): List<DetailRecord> {
             title = "建立索引",
             description = "FileMate 已记录该文件",
             time = formatRecordDate(file.discoveredAtMillis),
-            icon = Icons.Outlined.AutoAwesome,
-            accent = FileManagerColors.Purple,
-            container = FileManagerColors.PurpleSoft,
+            icon = Icons.Outlined.Info,
+            accent = FileManagerColors.TextBody,
+            container = FileManagerColors.SurfaceVariant,
         )
     }
     return records.take(3)
@@ -965,7 +969,6 @@ private fun formatDate(timestamp: Long, pattern: String): String {
 private fun copyToClipboard(context: Context, label: String, value: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
-    Toast.makeText(context, "$label 已复制", Toast.LENGTH_SHORT).show()
 }
 
 private const val ONE_DAY_MILLIS = 24L * 60L * 60L * 1_000L

@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.MoveToInbox
@@ -38,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -63,7 +60,6 @@ internal enum class InboxScope(val label: String) {
 internal fun InboxTopBar(
     selectedScope: InboxScope,
     onSelectScope: (InboxScope) -> Unit,
-    onBack: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -115,16 +111,6 @@ internal fun InboxTopBar(
                 }
             }
         },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "返回",
-                    tint = FileManagerColors.TextPrimary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        },
         actions = {
             Surface(
                 onClick = {
@@ -133,7 +119,7 @@ internal fun InboxTopBar(
                     )
                 },
                 shape = RoundedCornerShape(10.dp),
-                color = Color.White,
+                color = FileManagerColors.Surface,
                 border = BorderStroke(1.dp, FileManagerColors.CardBorder),
                 shadowElevation = 0.dp,
             ) {
@@ -169,19 +155,14 @@ internal fun InboxSuggestionCard(
     onViewSuggestions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(12.dp)
     val suggestion = remember(pendingFiles) { buildInboxSuggestion(pendingFiles) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(120.dp)
-            .background(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color.White, FileManagerColors.InboxSuggestionEnd),
-                ),
-                shape = shape,
-            )
+            .background(FileManagerColors.Surface, shape)
             .border(1.dp, FileManagerColors.InboxSuggestionBorder, shape)
             .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -217,7 +198,7 @@ internal fun InboxSuggestionCard(
                 onClick = onViewSuggestions,
                 modifier = Modifier.height(32.dp),
                 shape = RoundedCornerShape(10.dp),
-                color = Color.White,
+                color = FileManagerColors.Surface,
                 border = BorderStroke(1.dp, FileManagerColors.InboxSuggestionButtonBorder),
                 shadowElevation = 0.dp,
             ) {
@@ -246,40 +227,18 @@ private fun InboxIllustration() {
             .fillMaxHeight(),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(74.dp)
-                .background(FileManagerColors.BlueSoft.copy(alpha = .7f), RoundedCornerShape(24.dp)),
-        )
         Surface(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 10.dp, end = 4.dp)
-                .size(32.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = FileManagerColors.PurpleSoft,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.InsertDriveFile,
-                    contentDescription = null,
-                    tint = FileManagerColors.Purple,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-        Surface(
-            modifier = Modifier.size(55.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = FileManagerColors.Blue,
-            shadowElevation = 2.dp,
+            modifier = Modifier.size(56.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = FileManagerColors.SurfaceVariant,
+            border = BorderStroke(1.dp, FileManagerColors.CardBorder),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Outlined.MoveToInbox,
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(29.dp),
+                    tint = FileManagerColors.Blue,
+                    modifier = Modifier.size(27.dp),
                 )
             }
         }

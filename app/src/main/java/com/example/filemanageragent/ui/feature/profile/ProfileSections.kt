@@ -56,7 +56,7 @@ internal fun ProfileSettingsCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = Color.White,
+        color = FileManagerColors.Surface,
         border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .6f)),
         shadowElevation = 0.dp,
     ) {
@@ -183,7 +183,7 @@ internal fun AgentSuggestionBanner(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .background(Color.White.copy(alpha = .9f), RoundedCornerShape(11.dp)),
+                    .background(FileManagerColors.Surface.copy(alpha = .9f), RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 FileMateMark(modifier = Modifier.size(25.dp))
@@ -214,7 +214,7 @@ internal fun AgentSuggestionBanner(
                 Text(
                     text = "立即查看",
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    color = Color.White,
+                    color = FileManagerColors.OnAccent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

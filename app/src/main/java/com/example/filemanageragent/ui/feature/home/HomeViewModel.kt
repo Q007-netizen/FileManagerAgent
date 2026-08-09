@@ -6,13 +6,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.filemanageragent.data.preferences.AppPreferencesStore
 import com.example.filemanageragent.data.repository.FileRepository
 import com.example.filemanageragent.domain.model.FileActivity
+import com.example.filemanageragent.domain.model.IndexedFile
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -65,11 +68,12 @@ class HomeViewModel(
         preferencesStore.state,
         repository.observeAllFiles(),
     ) { preferences, files ->
+        val availableFileIds = files.mapTo(HashSet(files.size), IndexedFile::id)
         preferences.customFileCategories.map { category ->
             HomeCustomCategory(
                 id = category.id,
                 name = category.name,
-                fileCount = files.count { it.id in category.fileIds },
+                fileCount = category.fileIds.count { it in availableFileIds },
             )
         }
     }
@@ -137,7 +141,9 @@ class HomeViewModel(
             ),
             recentFiles = recentFiles,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     fun toggleFavorite(fileId: Long) = viewModelScope.launch {
         repository.toggleFavorite(fileId)

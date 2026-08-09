@@ -84,7 +84,7 @@ internal fun TrashSelectionHeader(
             modifier = Modifier.size(22.dp),
             colors = CheckboxDefaults.colors(
                 checkedColor = FileManagerColors.Blue,
-                uncheckedColor = Color(0xFFAAB3C2),
+                uncheckedColor = FileManagerColors.TextMuted,
             ),
         )
         Text(
@@ -130,7 +130,7 @@ internal fun TrashFileList(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
-                color = Color.White,
+                color = FileManagerColors.Surface,
                 border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .55f)),
                 shadowElevation = 0.dp,
             ) {
@@ -174,7 +174,7 @@ private fun TrashFileItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(76.dp)
-            .background(if (selected) FileManagerColors.ResultBlueSoft.copy(alpha = .45f) else Color.White)
+            .background(if (selected) FileManagerColors.ResultBlueSoft.copy(alpha = .45f) else FileManagerColors.Surface)
             .combinedClickable(
                 enabled = enabled,
                 onClick = onShowDetails,
@@ -190,7 +190,7 @@ private fun TrashFileItem(
             modifier = Modifier.size(22.dp),
             colors = CheckboxDefaults.colors(
                 checkedColor = FileManagerColors.Blue,
-                uncheckedColor = Color(0xFFAAB3C2),
+                uncheckedColor = FileManagerColors.TextMuted,
             ),
         )
         Spacer(Modifier.width(8.dp))
@@ -322,7 +322,7 @@ internal fun TrashBatchActionBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.White),
+            .background(FileManagerColors.Surface),
     ) {
         HorizontalDivider(thickness = 1.dp, color = FileManagerColors.NavigationDivider)
         Row(
@@ -413,23 +413,16 @@ internal fun TrashEmptyState(
     ) {
         Box(
             modifier = Modifier
-                .size(132.dp)
-                .background(FileManagerColors.PurpleSoft.copy(alpha = .7f), RoundedCornerShape(42.dp)),
+                .size(80.dp)
+                .background(FileManagerColors.SurfaceVariant, RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(84.dp)
-                    .background(Color.White.copy(alpha = .88f), RoundedCornerShape(26.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = null,
-                    tint = FileManagerColors.Purple,
-                    modifier = Modifier.size(45.dp),
-                )
-            }
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = FileManagerColors.TextBody,
+                modifier = Modifier.size(36.dp),
+            )
         }
         Text(
             text = "回收站为空",

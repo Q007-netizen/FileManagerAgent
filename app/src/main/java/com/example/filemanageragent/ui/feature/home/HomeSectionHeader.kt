@@ -20,9 +20,9 @@ import com.example.filemanageragent.ui.theme.FileManagerColors
 @Composable
 internal fun HomeSectionHeader(
     title: String,
-    actionLabel: String = "查看全部",
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
+    actionLabel: String = "查看全部",
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(

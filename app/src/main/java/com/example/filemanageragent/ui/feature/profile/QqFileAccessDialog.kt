@@ -83,7 +83,7 @@ internal fun QqFileAccessDialog(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    color = Color.White,
+                    color = FileManagerColors.Surface,
                     border = BorderStroke(1.dp, FileManagerColors.CardBorder.copy(alpha = .7f)),
                     shadowElevation = 0.dp,
                 ) {
@@ -233,7 +233,7 @@ private fun PrimaryActionButton(
         if (loading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
-                color = Color.White,
+                color = FileManagerColors.OnAccent,
                 strokeWidth = 2.dp,
             )
             Text(text = text, modifier = Modifier.padding(start = 8.dp))

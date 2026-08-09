@@ -142,6 +142,10 @@ class CloudIndexSyncRepository(
                         generationId = activeState.generationId,
                         expectedFileCount = files.size.toLong(),
                         expectedDigest = expectedDigest,
+                        // Virtual categories and their file relations are reconciled through the
+                        // incremental outbox after the file baseline completes.
+                        expectedCategoryCount = 0L,
+                        expectedRelationCount = 0L,
                     )
                 )
             }.getOrThrow()

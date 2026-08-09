@@ -10,7 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -21,8 +20,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-internal val FileMateBlue = Color(0xFF2563FF)
-internal val FileMateCyan = Color(0xFF00D4C8)
+internal val FileMateBlue = Color(0xFF175CD3)
+internal val FileMateCyan = Color(0xFF087A69)
 
 /** FileMate 的透明底品牌标识，适用于应用内浅色背景。 */
 @Composable
@@ -70,24 +69,14 @@ internal fun FileMateMark(
             cap = StrokeCap.Round,
             join = StrokeJoin.Round,
         )
-        val primaryColors = if (lightPrimary) {
-            listOf(Color.White, Color.White)
-        } else {
-            listOf(FileMateBlue, Color(0xFF0757ED))
-        }
-
         drawPath(
             path = primaryPath,
-            brush = Brush.linearGradient(primaryColors, origin, origin + Offset(side, side)),
+            color = if (lightPrimary) Color.White else FileMateBlue,
             style = stroke,
         )
         drawPath(
             path = secondaryPath,
-            brush = Brush.linearGradient(
-                colors = listOf(FileMateCyan, Color(0xFF00BEBB)),
-                start = origin,
-                end = origin + Offset(side, side),
-            ),
+            color = FileMateCyan,
             style = stroke,
         )
     }
@@ -103,11 +92,7 @@ internal fun FileMateAppIcon(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(FileMateBlue, Color(0xFF0757ED)),
-                ),
-            ),
+            .background(FileMateBlue),
         contentAlignment = Alignment.Center,
     ) {
         FileMateMark(

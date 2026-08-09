@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,11 +40,7 @@ internal fun TodayOverviewCard(
             .padding(horizontal = HomeDimens.ScreenPadding)
             .heightIn(min = 182.dp)
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(androidx.compose.ui.graphics.Color.White, FileManagerColors.BlueCard),
-                )
-            )
+            .background(FileManagerColors.Surface)
             .border(HomeDimens.BorderWidth, FileManagerColors.CardBorder, shape),
     ) {
         Column(modifier = Modifier.padding(horizontal = 17.dp, vertical = 15.dp)) {
@@ -127,10 +122,10 @@ private fun OverviewMetric(
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = value,
-                color = FileManagerColors.Blue,
+                color = FileManagerColors.TextPrimary,
                 fontSize = 22.sp,
                 lineHeight = 28.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

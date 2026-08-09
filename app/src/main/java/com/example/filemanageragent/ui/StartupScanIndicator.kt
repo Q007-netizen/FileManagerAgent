@@ -20,7 +20,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -59,15 +58,7 @@ internal fun StartupScanIndicator(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.background,
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f),
-                                    MaterialTheme.colorScheme.background,
-                                ),
-                            ),
-                        )
+                        .background(MaterialTheme.colorScheme.background)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -78,7 +69,7 @@ internal fun StartupScanIndicator(
                     ) {
                         FileMateAppIcon(
                             modifier = Modifier.size(72.dp),
-                            cornerRadius = 22.dp,
+                            cornerRadius = 16.dp,
                         )
 
                         Spacer(modifier = Modifier.size(22.dp))
@@ -89,7 +80,7 @@ internal fun StartupScanIndicator(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "AI file assistant",
+                            text = "本地文件管理",
                             modifier = Modifier.padding(top = 4.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
